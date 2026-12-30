@@ -33,7 +33,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -43,6 +42,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	corenotes "github.com/cmcoffee/gohort/core/notes"
 	"github.com/cmcoffee/gohort/core/provenance"
+	"github.com/cmcoffee/gohort/core/safefile"
 	"github.com/cmcoffee/gohort/core/textutil"
 )
 
@@ -208,7 +208,7 @@ func (t *chatTurn) evidenceFromFile(path, lines, why string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	f, err := os.Open(abs)
+	f, err := safefile.OpenIn(dir, abs)
 	if err != nil {
 		return "", fmt.Errorf("open %s: %w", path, err)
 	}

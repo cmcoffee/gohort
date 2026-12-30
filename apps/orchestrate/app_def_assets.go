@@ -8,6 +8,7 @@ package orchestrate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -17,6 +18,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appdraft"
+	"github.com/cmcoffee/gohort/core/safefile"
 	"github.com/cmcoffee/gohort/tools/imagefetch"
 )
 
@@ -40,20 +42,19 @@ func (t *chatTurn) appDefAddAsset(args map[string]any) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("path: %w", err)
 	}
-	st, err := os.Stat(full)
-	if err != nil || st.IsDir() {
-		return "", fmt.Errorf("no file at %q in your workspace", path)
+	// Through the workspace as a root: a link left there cannot make a
+	// file of the server's into an app's asset.
+	data, err := safefile.ReadFileInLimit(dir, full, MaxAppAssetBytes)
+	var tl *safefile.TooLarge
+	if errors.As(err, &tl) {
+		return "", fmt.Errorf("%q is %.1f MiB: an asset is at most %d MiB", path, float64(tl.Size)/(1<<20), MaxAppAssetBytes>>20)
 	}
-	if st.Size() > MaxAppAssetBytes {
-		return "", fmt.Errorf("%q is %.1f MiB: an asset is at most %d MiB", path, float64(st.Size())/(1<<20), MaxAppAssetBytes>>20)
+	if err != nil {
+		return "", fmt.Errorf("no file at %q in your workspace", path)
 	}
 	name := strings.TrimSpace(stringArg(args, "asset"))
 	if name == "" {
 		name = filepath.Base(full)
-	}
-	data, err := os.ReadFile(full)
-	if err != nil {
-		return "", err
 	}
 	if _, err := SaveAppAsset(t.user, spec.Slug, name, data); err != nil {
 		return "", err

@@ -3,6 +3,7 @@
 package safefile
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -370,5 +371,24 @@ func TestARenameStaysInsideItsRoot(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(filepath.Join(root, "moved")); string(got) != "y" {
 		t.Errorf("moved = %q", got)
+	}
+}
+
+// ReadFileInLimit reads a file inside root up to its limit, refuses one over
+// it as TooLarge, and refuses a link out of root.
+func TestReadFileInLimit(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(root, "small"), []byte("12345"), 0o644)
+	os.WriteFile(filepath.Join(outside, "secret"), []byte("x"), 0o644)
+	os.Symlink(filepath.Join(outside, "secret"), filepath.Join(root, "link"))
+	if b, err := ReadFileInLimit(root, filepath.Join(root, "small"), 5); err != nil || string(b) != "12345" {
+		t.Errorf("at the limit: %q %v", b, err)
+	}
+	var tl *TooLarge
+	if _, err := ReadFileInLimit(root, "small", 4); !errors.As(err, &tl) || tl.Size != 5 {
+		t.Errorf("over the limit: %v", err)
+	}
+	if _, err := ReadFileInLimit(root, "link", 100); err == nil {
+		t.Error("a link out of root was read")
 	}
 }

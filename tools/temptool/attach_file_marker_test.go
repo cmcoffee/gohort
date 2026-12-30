@@ -55,6 +55,16 @@ func TestAFileTheScriptSavedIsAttached(t *testing.T) {
 		t.Errorf("a marker was left for the model to repeat:\n%s", out)
 	}
 
+	// A link the run left in its folder, to a file outside it: nothing
+	// of the server's own rides out under a name that looks like the run's.
+	if err := os.Symlink(filepath.Join(root, "outside.mp3"), filepath.Join(dir, "linked.mp3")); err != nil {
+		t.Fatal(err)
+	}
+	linked := &ToolSession{}
+	if got := extractFileAttachMarkers("<<<ATTACH_FILE:linked.mp3>>>", linked, dir); len(linked.Videos) != 0 || !strings.Contains(got, "[not attached: linked.mp3") {
+		t.Errorf("a link out of the working directory was attached: %q (%d attached)", got, len(linked.Videos))
+	}
+
 	plain := "Saved the song to song.mp3."
 	if got := extractFileAttachMarkers(plain, sess, dir); got != plain {
 		t.Errorf("output without a marker should pass through: %q", got)
@@ -112,5 +122,74 @@ func TestASongSavedInTheBackgroundComesBackAttached(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("the background run never delivered")
+	}
+}
+
+// swapLinkIn keeps replacing name in dir, alternately with a file of the
+// run's and a link to secret, until stop closes: the race a run can stage
+// between gohort's check of a path and its read of it.
+func swapLinkIn(t *testing.T, dir, name, secret string, own []byte, stop chan struct{}) {
+	t.Helper()
+	go func() {
+		tmp := filepath.Join(dir, ".swap")
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			os.Remove(tmp)
+			if i%2 == 0 {
+				os.WriteFile(tmp, own, 0o644)
+			} else {
+				os.Symlink(secret, tmp)
+			}
+			os.Rename(tmp, filepath.Join(dir, name))
+		}
+	}()
+}
+
+// A link swapped in after the path was checked attaches nothing of the
+// server's: the file is read from what was opened through the working
+// directory, not looked up again by name.
+func TestAnAttachRacingALinkNeverReadsOutside(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "work")
+	os.Mkdir(dir, 0o755)
+	secret := filepath.Join(root, "secret.mp3")
+	os.WriteFile(secret, []byte("ID3 the server's own"), 0o644)
+	stop := make(chan struct{})
+	defer close(stop)
+	swapLinkIn(t, dir, "song.mp3", secret, []byte("ID3 the run's song"), stop)
+	leaked := base64.StdEncoding.EncodeToString([]byte("ID3 the server's own"))
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+		sess := &ToolSession{}
+		extractFileAttachMarkers("<<<ATTACH_FILE:song.mp3>>>", sess, dir)
+		for _, v := range sess.Videos {
+			if v == leaked {
+				t.Fatal("a file outside the working directory was attached")
+			}
+		}
+		if got, err := readWorkspaceFileArg(nil, dir, "song.mp3"); err == nil && strings.Contains(got, "server's own") {
+			t.Fatal("a file outside the working directory was passed as a parameter")
+		}
+	}
+}
+
+// A helper script swapped for a link after it was checked is not taken into
+// the tool: it is read from what was opened through the workspace.
+func TestAHelperRacingALinkIsNeverTaken(t *testing.T) {
+	ws := t.TempDir()
+	secret := filepath.Join(t.TempDir(), "key.py")
+	os.WriteFile(secret, []byte("SECRET = 'the server's own'\n"), 0o644)
+	stop := make(chan struct{})
+	defer close(stop)
+	swapLinkIn(t, ws, "a.py", secret, []byte("def run(): pass\n"), stop)
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+		for _, h := range gatherWorkspaceHelpers("main.py", "import a\n", ws) {
+			if strings.Contains(h.Content, "server's own") {
+				t.Fatal("a file outside the workspace was taken into the tool")
+			}
+		}
 	}
 }

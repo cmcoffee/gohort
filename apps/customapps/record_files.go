@@ -155,7 +155,7 @@ func (T *CustomApps) keepFileTool(udb Database, spec AppSpec, owner, user string
 			if !udb.Get(tbl, id, &rec) || rec == nil {
 				return "", fmt.Errorf("the open %s could not be loaded (it may have been deleted)", noun)
 			}
-			kept, err := appassets.KeepRecordFile(owner, spec.Slug, user, id, abs, title)
+			kept, err := appassets.KeepRecordFileIn(sess.WorkspaceDir, owner, spec.Slug, user, id, abs, title)
 			if err != nil {
 				return "", err
 			}
@@ -400,7 +400,7 @@ func keepActionFiles(owner, user string, udb Database, spec AppSpec, files []act
 			problems = append(problems, fmt.Sprintf("%s was not kept: %v", file, err))
 			continue
 		}
-		k, err := appassets.KeepRecordFile(owner, spec.Slug, user, id, abs, f.Title)
+		k, err := appassets.KeepRecordFileIn(ws, owner, spec.Slug, user, id, abs, f.Title)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s was not kept: %v", file, err))
 			continue

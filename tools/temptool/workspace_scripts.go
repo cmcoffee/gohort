@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 // canonicalScriptName builds the on-disk filename for a tool's
@@ -261,7 +262,9 @@ func gatherWorkspaceHelpers(primaryName, primaryBody, workspaceDir string) []Rec
 		if err != nil || !info.Mode().IsRegular() {
 			continue // unresolved import (stdlib / third-party / typo) — skip
 		}
-		content, err := os.ReadFile(full)
+		// Through the workspace as a root: the Lstat above is a moment
+		// before, and the run may swap a link in between.
+		content, err := safefile.ReadFileIn(workspaceDir, full)
 		if err != nil || len(content) == 0 {
 			continue
 		}

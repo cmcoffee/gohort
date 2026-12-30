@@ -22,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 var (
@@ -168,13 +170,30 @@ func keptName(dir, src string) string {
 
 // KeepRecordFile copies the file at src into the record's folder and returns
 // the entry the record lists it by. The file has to be a kind a record keeps
-// and begin the way that kind does.
+// and begin the way that kind does. For a src gohort wrote itself (an
+// upload); a file in a run's workspace goes through KeepRecordFileIn.
 func KeepRecordFile(owner, slug, user, record, src, title string) (RecordFile, error) {
+	return keepRecordFile(owner, slug, user, record, src, title, func() (*os.File, error) { return os.Open(src) })
+}
+
+// KeepRecordFileIn is KeepRecordFile for a src inside root, a folder a run
+// writes: opened through root, so a link the run left there (or swapped in
+// after a check) cannot hand over a file of the server's own.
+func KeepRecordFileIn(root, owner, slug, user, record, src, title string) (RecordFile, error) {
+	return keepRecordFile(owner, slug, user, record, src, title, func() (*os.File, error) { return safefile.OpenIn(root, src) })
+}
+
+func keepRecordFile(owner, slug, user, record, src, title string, open func() (*os.File, error)) (RecordFile, error) {
 	ct, ok := RecordFileType(src)
 	if !ok {
 		return RecordFile{}, fmt.Errorf("%q is not a kind of file a record keeps: %s", filepath.Base(src), RecordFileKinds())
 	}
-	info, err := os.Stat(src)
+	in, err := open()
+	if err != nil {
+		return RecordFile{}, err
+	}
+	defer in.Close()
+	info, err := in.Stat()
 	if err != nil {
 		return RecordFile{}, err
 	}
@@ -187,11 +206,6 @@ func KeepRecordFile(owner, slug, user, record, src, title string) (RecordFile, e
 	if info.Size() > MaxRecordFileBytes {
 		return RecordFile{}, fmt.Errorf("%q is %d bytes, over the %d MiB a record keeps per file", filepath.Base(src), info.Size(), MaxRecordFileBytes>>20)
 	}
-	in, err := os.Open(src)
-	if err != nil {
-		return RecordFile{}, err
-	}
-	defer in.Close()
 	head := make([]byte, 4096)
 	n, _ := io.ReadFull(in, head)
 	if err := assetMatchesType(filepath.Base(src), head[:n]); err != nil {
@@ -216,9 +230,13 @@ func KeepRecordFile(owner, slug, user, record, src, title string) (RecordFile, e
 	if err != nil {
 		return RecordFile{}, err
 	}
-	if _, err := io.Copy(out, in); err != nil {
+	// Bounded as it is copied too: the file can grow after the check.
+	if n, err := io.Copy(out, io.LimitReader(in, MaxRecordFileBytes+1)); err != nil || n > MaxRecordFileBytes {
 		out.Close()
 		os.Remove(dst)
+		if err == nil {
+			err = fmt.Errorf("%q grew past the %d MiB a record keeps per file", filepath.Base(src), MaxRecordFileBytes>>20)
+		}
 		return RecordFile{}, err
 	}
 	if err := out.Close(); err != nil {

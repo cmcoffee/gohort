@@ -599,3 +599,78 @@ func TestMadeMediaIsNeverWrittenThroughALink(t *testing.T) {
 		t.Errorf("a name taken since: %v, want a name-taken error", err)
 	}
 }
+
+// A workspace file sent as a media call's source is copied out through the
+// workspace as a root into a file of the call's own: a link the run left
+// there, to a file outside it, is refused, not sent.
+func TestAMediaSourceIsCopiedOutOfTheWorkspace(t *testing.T) {
+	SetImageDir(t.TempDir())
+	t.Cleanup(func() { SetImageDir("") })
+	ws, outside := t.TempDir(), t.TempDir()
+	os.WriteFile(ws+"/start.png", []byte("\x89PNG\r\n\x1a\nstart frame"), 0o600)
+	os.WriteFile(outside+"/secret.png", []byte("\x89PNG\r\n\x1a\nnot the run's"), 0o600)
+	if err := os.Symlink(outside+"/secret.png", ws+"/linked.png"); err != nil {
+		t.Fatal(err)
+	}
+	sess := &ToolSession{WorkspaceDir: ws}
+	f, temp, err := sourceFile(sess, "start.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(f.Path)
+	if got, _ := os.ReadFile(f.Path); !temp || strings.HasPrefix(f.Path, ws) || !strings.Contains(string(got), "start frame") {
+		t.Errorf("the source was not copied out: temp=%v path=%s", temp, f.Path)
+	}
+	if f, _, err := sourceFile(sess, "linked.png"); err == nil {
+		os.Remove(f.Path)
+		t.Error("a link out of the workspace was sent as a source")
+	}
+}
+
+// swapLinkIn keeps replacing name in dir, alternately with a file of the
+// run's and a link to secret, until stop closes: the race a run can stage
+// between gohort's check of a path and its read of it.
+func swapLinkIn(dir, name, secret string, own []byte, stop chan struct{}) {
+	go func() {
+		tmp := filepath.Join(dir, ".swap")
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			os.Remove(tmp)
+			if i%2 == 0 {
+				os.WriteFile(tmp, own, 0o644)
+			} else {
+				os.Symlink(secret, tmp)
+			}
+			os.Rename(tmp, filepath.Join(dir, name))
+		}
+	}()
+}
+
+// A source swapped for a link after its path was checked sends nothing of
+// the server's: it is copied from what was opened through the workspace.
+func TestAMediaSourceRacingALinkNeverReadsOutside(t *testing.T) {
+	SetImageDir(t.TempDir())
+	t.Cleanup(func() { SetImageDir("") })
+	ws, outside := t.TempDir(), t.TempDir()
+	secret := filepath.Join(outside, "secret.png")
+	os.WriteFile(secret, []byte("\x89PNG\r\n\x1a\nthe server's own"), 0o600)
+	stop := make(chan struct{})
+	defer close(stop)
+	swapLinkIn(ws, "start.png", secret, []byte("\x89PNG\r\n\x1a\nthe run's frame"), stop)
+	sess := &ToolSession{WorkspaceDir: ws}
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+		f, _, err := sourceFile(sess, "start.png")
+		if err != nil {
+			continue
+		}
+		got, _ := os.ReadFile(f.Path)
+		os.Remove(f.Path)
+		if strings.Contains(string(got), "server's own") {
+			t.Fatal("a file outside the workspace was sent as a source")
+		}
+	}
+}

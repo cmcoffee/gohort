@@ -15,12 +15,12 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 // TranscribeTool's standalone registration is dropped — surfaces via
@@ -83,14 +83,9 @@ func (t *TranscribeTool) RunWithSession(args map[string]any, sess *ToolSession) 
 	if perr != nil {
 		return "", fmt.Errorf("path must be inside the workspace; got %q", relPath)
 	}
-	st, err := os.Stat(full)
-	if err != nil {
-		return "", fmt.Errorf("file not found: %w", err)
-	}
-	if st.IsDir() {
-		return "", fmt.Errorf("path is a directory, not a file")
-	}
-	data, err := os.ReadFile(full)
+	// Through the workspace as a root: a link the run left there cannot
+	// hand a file of the server's to the transcriber.
+	data, err := safefile.ReadFileIn(sess.WorkspaceDir, full)
 	if err != nil {
 		return "", fmt.Errorf("read file: %w", err)
 	}

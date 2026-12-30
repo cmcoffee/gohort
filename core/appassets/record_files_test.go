@@ -152,3 +152,25 @@ func TestDeletingARecordOrAppTakesItsFiles(t *testing.T) {
 		}
 	}
 }
+
+// A file from a run's workspace is kept through the workspace as a root: a
+// link the run left there, to a file outside it, keeps nothing.
+func TestARecordKeepsOnlyWhatIsInTheWorkspace(t *testing.T) {
+	recordFilesHere(t)
+	ws := t.TempDir()
+	secret := writeSrc(t, "secret.mp3", []byte("ID3\x04\x00\x00\x00\x00\x00\x00not the run's"))
+	inside := filepath.Join(ws, "take.mp3")
+	if err := os.WriteFile(inside, []byte("ID3\x04\x00\x00\x00\x00\x00\x00take one"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := KeepRecordFileIn(ws, "owner", "songs", "u", "song1", inside, ""); err != nil {
+		t.Fatalf("a file in the workspace: %v", err)
+	}
+	linked := filepath.Join(ws, "linked.mp3")
+	if err := os.Symlink(secret, linked); err != nil {
+		t.Fatal(err)
+	}
+	if k, err := KeepRecordFileIn(ws, "owner", "songs", "u", "song1", linked, ""); err == nil {
+		t.Errorf("a link out of the workspace was kept: %+v", k)
+	}
+}

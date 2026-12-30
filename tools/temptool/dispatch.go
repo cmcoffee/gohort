@@ -1037,13 +1037,6 @@ func extractFileAttachMarkers(output string, sess *ToolSession, workspaceDir str
 		if err != nil {
 			return fmt.Sprintf("[not attached: %s: %v]", rel, err)
 		}
-		info, err := os.Stat(path)
-		if err != nil || info.IsDir() {
-			return fmt.Sprintf("[not attached: %s is not a file in the working directory]", rel)
-		}
-		if info.Size() > maxAttachFileBytes {
-			return fmt.Sprintf("[not attached: %s is %d MB, over the %d MB limit]", rel, info.Size()>>20, maxAttachFileBytes>>20)
-		}
 		var attach func(string)
 		switch strings.ToLower(filepath.Ext(path)) {
 		case ".png", ".jpg", ".jpeg", ".gif", ".webp":
@@ -1053,9 +1046,24 @@ func extractFileAttachMarkers(output string, sess *ToolSession, workspaceDir str
 		default:
 			return fmt.Sprintf("[not attached: %s is not an image, audio or video file]", rel)
 		}
-		data, err := os.ReadFile(path)
+		// Opened through the working directory as a root, and read from
+		// what was opened: the run writes this folder, and a link it left
+		// (or swapped in after a check) would hand over a file of the
+		// server's own.
+		f, err := safefile.OpenIn(workspaceDir, path)
 		if err != nil {
-			return fmt.Sprintf("[not attached: %s: %v]", rel, err)
+			return fmt.Sprintf("[not attached: %s is not a file in the working directory]", rel)
+		}
+		defer f.Close()
+		if info, err := f.Stat(); err != nil || info.Size() > maxAttachFileBytes {
+			if err != nil {
+				return fmt.Sprintf("[not attached: %s: %v]", rel, err)
+			}
+			return fmt.Sprintf("[not attached: %s is %d MB, over the %d MB limit]", rel, info.Size()>>20, maxAttachFileBytes>>20)
+		}
+		data, err := io.ReadAll(io.LimitReader(f, maxAttachFileBytes+1))
+		if err != nil || int64(len(data)) > maxAttachFileBytes {
+			return fmt.Sprintf("[not attached: %s could not be read whole within the %d MB limit]", rel, maxAttachFileBytes>>20)
 		}
 		attach(base64.StdEncoding.EncodeToString(data))
 		Log("[temptool.attach] attached %s from the working directory (%d bytes)", rel, len(data))

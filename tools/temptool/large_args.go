@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -114,18 +115,19 @@ func readWorkspaceFileArg(sess *ToolSession, workspaceDir, rel string) (string, 
 			lastErr = err
 			continue
 		}
-		info, err := os.Stat(path)
-		if err != nil {
+		if info, err := os.Lstat(path); err != nil {
 			lastErr = err
 			continue
-		}
-		if info.IsDir() {
+		} else if info.IsDir() {
 			return "", fmt.Errorf("it is a directory")
 		}
-		if info.Size() > maxFileArgBytes {
-			return "", fmt.Errorf("it is %d MB, over the %d MB a parameter may carry", info.Size()>>20, maxFileArgBytes>>20)
+		// Through the workspace as a root: a link the run left there
+		// cannot pass a file of the server's as a parameter.
+		data, err := safefile.ReadFileInLimit(root, path, maxFileArgBytes)
+		var tl *safefile.TooLarge
+		if errors.As(err, &tl) {
+			return "", fmt.Errorf("it is %d MB, over the %d MB a parameter may carry", tl.Size>>20, maxFileArgBytes>>20)
 		}
-		data, err := os.ReadFile(path)
 		if err != nil {
 			return "", err
 		}

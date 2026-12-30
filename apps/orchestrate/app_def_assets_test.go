@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/snugforge/kvlite"
@@ -108,5 +109,58 @@ func TestAnAssetCanBeGenerated(t *testing.T) {
 	turn.assetRenders = ImageGenHardCap()
 	if _, err := turn.appDefAddAsset(map[string]any{"id": "wx", "prompt": "snow"}); err == nil || !strings.Contains(err.Error(), "ceiling") {
 		t.Fatalf("past the ceiling: %v", err)
+	}
+}
+
+// swapLinkIn keeps replacing name in dir, alternately with a file of the
+// run's and a link to secret, until stop closes: the race a run can stage
+// between gohort's check of a path and its read of it.
+func swapLinkIn(dir, name, secret string, own []byte, stop chan struct{}) {
+	go func() {
+		tmp := filepath.Join(dir, ".swap")
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			os.Remove(tmp)
+			if i%2 == 0 {
+				os.WriteFile(tmp, own, 0o644)
+			} else {
+				os.Symlink(secret, tmp)
+			}
+			os.Rename(tmp, filepath.Join(dir, name))
+		}
+	}()
+}
+
+// A workspace file swapped for a link after its path was checked becomes
+// no asset of the server's file, and no memory quotes it: both read what
+// was opened through the workspace.
+func TestAWorkspaceReadRacingALinkNeverReadsOutside(t *testing.T) {
+	prevRoot, prevAssets, prevWS := RootDB, AppAssetsDir(), WorkspacesDir()
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	SetAppAssetsDir(t.TempDir())
+	SetWorkspacesDir(t.TempDir())
+	t.Cleanup(func() { RootDB = prevRoot; SetAppAssetsDir(prevAssets); SetWorkspacesDir(prevWS) })
+	SaveAppSpec(AppSpec{Owner: "u", Slug: "game", Name: "Game"})
+	turn := &chatTurn{user: "u", agent: AgentRecord{ID: "builder"}}
+	dir, _ := turn.turnWorkspace()
+	os.MkdirAll(dir, 0o755)
+	secret := filepath.Join(t.TempDir(), "secret.png")
+	os.WriteFile(secret, []byte("\x89PNG\r\n\x1a\nthe server's own"), 0o644)
+	stop := make(chan struct{})
+	defer close(stop)
+	swapLinkIn(dir, "hero.png", secret, []byte("\x89PNG\r\n\x1a\nthe run's art"), stop)
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+		if _, err := turn.appDefAddAsset(map[string]any{"id": "game", "path": "hero.png"}); err == nil {
+			if data, _, _ := ReadAppAsset("u", "game", "hero.png"); strings.Contains(string(data), "server's own") {
+				t.Fatal("a file outside the workspace became an asset")
+			}
+		}
+		if out, err := turn.evidenceFromFile("hero.png", "1-3", "check"); err == nil && strings.Contains(out, "server's own") {
+			t.Fatal("a file outside the workspace was quoted")
+		}
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 var (
@@ -210,18 +211,23 @@ func sourceFile(sess *ToolSession, ref string) (f *File, temp bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
-	info, err := os.Stat(abs)
-	if err != nil || !info.Mode().IsRegular() {
+	// Copied out through the workspace as a root, into a file of the call's
+	// own: the workspace is the run's to write, and a link there (or one
+	// swapped in after a check) would send a file of the server's instead.
+	fh, err := safefile.OpenIn(sess.WorkspaceDir, abs)
+	if err != nil {
 		return nil, false, fmt.Errorf("no file %q in your workspace, and it is not a picture's id (image#r...., media#N)", ref)
 	}
-	head := make([]byte, 512)
-	if fh, err := os.Open(abs); err == nil {
-		n, _ := fh.Read(head)
-		fh.Close()
-		head = head[:n]
+	defer fh.Close()
+	f, _, err = writeFile(fh, maxSourceFileBytes)
+	if err != nil {
+		return nil, false, fmt.Errorf("%s: %w", ref, err)
 	}
-	return &File{Path: abs, Type: http.DetectContentType(head), Size: info.Size()}, false, nil
+	return f, true, nil
 }
+
+// maxSourceFileBytes bounds a workspace file sent as a media call's source.
+const maxSourceFileBytes = 512 << 20
 
 // Caps: a service on the network goes online; a local program runs.
 func (t *mediaTool) Caps() []Capability {

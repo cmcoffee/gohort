@@ -194,6 +194,37 @@ func ReadFileIn(root, path string) ([]byte, error) {
 	return io.ReadAll(f)
 }
 
+// TooLarge is ReadFileInLimit's refusal of a file over its limit.
+type TooLarge struct{ Size, Max int64 }
+
+func (e *TooLarge) Error() string {
+	return fmt.Sprintf("it is %d MB, over the %d MB limit", e.Size>>20, e.Max>>20)
+}
+
+// ReadFileInLimit is ReadFileIn refusing a file over max bytes (*TooLarge),
+// measured on the file opened and again as it is read, since it can grow
+// between the two.
+func ReadFileInLimit(root, path string, max int64) ([]byte, error) {
+	f, err := OpenIn(root, path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return nil, err
+	} else if info.Size() > max {
+		return nil, &TooLarge{Size: info.Size(), Max: max}
+	}
+	data, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > max {
+		return nil, &TooLarge{Size: int64(len(data)), Max: max}
+	}
+	return data, nil
+}
+
 // CreateIn is Create for a file under root: no step of the path may lead out
 // of it, and a link or other non-file at the file itself is replaced.
 func CreateIn(root, path string, perm os.FileMode) (*os.File, error) {

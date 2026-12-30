@@ -2,7 +2,6 @@ package temptool
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -221,7 +220,7 @@ func (t *CreateTempToolTool) RunWithSession(args map[string]any, sess *ToolSessi
 			if perr != nil {
 				full = ""
 			}
-			if content, rerr := os.ReadFile(full); full != "" && rerr == nil && len(content) > 0 {
+			if content, rerr := safefile.ReadFileIn(sess.WorkspaceDir, full); full != "" && rerr == nil && len(content) > 0 {
 				// Feed the standard capture block below (script body != "")
 				// so the record is populated identically to the script_body
 				// path: LLM-facing name = the referenced filename, canonical
