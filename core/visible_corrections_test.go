@@ -207,6 +207,17 @@ func TestAGroundingFollowUpIsALabelledShortCorrection(t *testing.T) {
 	if !strings.Contains(notice, "SHORT correction of that one claim") || strings.Contains(notice, "Send the SAME reply") {
 		t.Errorf("with the original on screen the notice must ask for a short correction, not a rewrite:\n%s", notice)
 	}
+	// A newer note that says otherwise is the correction, given plainly; and
+	// a source is named as the person knows it, not by its storage. Asked
+	// only to "say where it came from", a model answered "the graph's
+	// 2026-12-08 entries sit against a 2026-12-29 note" and hedged the newer
+	// note it already had.
+	if !strings.Contains(notice, "give the newer one with its date") {
+		t.Errorf("the notice must ask for a newer note that says otherwise:\n%s", notice)
+	}
+	if !strings.Contains(notice, "never by how it is stored") {
+		t.Errorf("the notice must ask for the source in the person's words:\n%s", notice)
+	}
 	if strings.Contains(notice, "\u2014") {
 		t.Error("model-facing text must not carry an em-dash")
 	}
