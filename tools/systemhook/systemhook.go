@@ -28,6 +28,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/flows"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 func init() { RegisterChatTool(&HookTool{}) }
@@ -218,7 +219,10 @@ func (t *HookTool) RunWithSession(args map[string]any, sess *ToolSession) (strin
 		if st.Size() > maxFile {
 			return "", fmt.Errorf("%s is %d MB, over the %d MB a hook takes", rel, st.Size()>>20, maxFile>>20)
 		}
-		if data, err = os.ReadFile(abs); err != nil {
+		// Through the workspace's root: a run in the sandbox writes this
+		// folder, and could swap the file for a link out of it after the
+		// path was checked.
+		if data, err = safefile.ReadFileIn(sess.WorkspaceDir, abs); err != nil {
 			return "", err
 		}
 		in.Data, in.From, in.Name = data, flows.Sniff(data), filepath.Base(rel)
@@ -249,12 +253,25 @@ func (t *HookTool) RunWithSession(args map[string]any, sess *ToolSession) (strin
 
 // save writes a hook's results next to where they came from, never over a
 // file that is there, and says what it wrote.
+//
+// Every write goes through the workspace's root and creates only a file that
+// is not there: a run in the sandbox writes this folder, so a folder on the
+// way could become a link out of it, or a link appear at the name, between
+// unique choosing it and the write.
 func save(root, rel string, h hook, res flows.Result) (string, error) {
 	base := strings.TrimSuffix(rel, filepath.Ext(rel))
 	var wrote []string
 	write := func(name string, b []byte) error {
 		name = unique(root, name)
-		if err := os.WriteFile(filepath.Join(root, name), b, 0o644); err != nil {
+		f, err := safefile.OpenFileIn(root, filepath.Join(root, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			return err
+		}
+		if _, err := f.Write(b); err != nil {
+			f.Close()
+			return err
+		}
+		if err := f.Close(); err != nil {
 			return err
 		}
 		wrote = append(wrote, fmt.Sprintf("%s (%s)", name, HumanSize(int64(len(b)))))

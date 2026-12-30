@@ -165,3 +165,36 @@ func TestTheToolIsConvertFile(t *testing.T) {
 		t.Errorf("name = %q", (&HookTool{}).Name())
 	}
 }
+
+// A hook's results are written only inside the workspace, and only as new
+// files: a run in the sandbox writes this folder, so a folder on the way may
+// be a link out of it, or a link may wait at the name the result takes.
+func TestAHooksResultsAreWrittenOnlyInsideTheWorkspace(t *testing.T) {
+	ws, out := t.TempDir(), t.TempDir()
+	h := hook{ID: "h", Job: flows.Job{Title: "Convert"}}
+	res := flows.Result{Out: []byte("converted"), By: "a tool"}
+
+	if err := os.Symlink(out, filepath.Join(ws, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := save(ws, "sub/doc.md", h, res); err == nil {
+		t.Error("wrote through a folder that is a link out of the workspace")
+	}
+
+	name := "doc" + suffix(h) + extOf(res.Out, h.Job)
+	planted := filepath.Join(out, "planted")
+	if err := os.Symlink(planted, filepath.Join(ws, name)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := save(ws, "doc.md", h, res); err == nil {
+		t.Error("wrote through a link waiting at the result's name")
+	}
+	if entries, _ := os.ReadDir(out); len(entries) != 0 {
+		t.Errorf("something was written outside the workspace: %v", entries)
+	}
+
+	// An ordinary save still writes, next to its source.
+	if msg, err := save(ws, "notes.md", h, res); err != nil || !strings.Contains(msg, "wrote notes") {
+		t.Errorf("%q %v", msg, err)
+	}
+}
