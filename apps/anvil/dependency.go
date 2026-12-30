@@ -120,6 +120,7 @@ type target struct {
 	rel      string // the path as given, prefix included
 	writable bool
 	dep      *resolvedDep // nil when the path is in the main project
+	root     fsRoot       // what abs is read and written through (fsroot.go)
 }
 
 // resolve maps a path an LLM supplied onto a tree.
@@ -142,13 +143,13 @@ func (c *toolCtx) resolve(rel string) (target, error) {
 		if err != nil {
 			return target{}, fmt.Errorf("%s: %w", d.Prefix, err)
 		}
-		return target{abs: abs, rel: rel, writable: d.Writable, dep: d}, nil
+		return target{abs: abs, rel: rel, writable: d.Writable, dep: d, root: c.depProject(d).fsRoot(d.Base)}, nil
 	}
 	abs, err := c.project.resolvePath(c.base, rel)
 	if err != nil {
 		return target{}, err
 	}
-	return target{abs: abs, rel: rel, writable: !c.readOnly}, nil
+	return target{abs: abs, rel: rel, writable: !c.readOnly, root: c.root()}, nil
 }
 
 // depProject rebuilds enough of the linked project for its containment rules.

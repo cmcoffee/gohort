@@ -893,7 +893,7 @@ func TestUntrackedFileDiffsAgainstEmptiness(t *testing.T) {
 	commitAll(t, dir, "init")
 	mustWrite(t, filepath.Join(dir, "new.go"), "package a\n\nfunc New() {}\n")
 
-	diff, err := workingDiff(dir, "new.go", filepath.Join(dir, "new.go"), true)
+	diff, err := workingDiff(checkoutRoot(dir), dir, "new.go", filepath.Join(dir, "new.go"), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -903,7 +903,7 @@ func TestUntrackedFileDiffsAgainstEmptiness(t *testing.T) {
 
 	// A tracked, modified file goes through git and gets a real patch.
 	mustWrite(t, filepath.Join(dir, "a.go"), "package a\n\nfunc A() {}\n")
-	if diff, err = workingDiff(dir, "a.go", "", false); err != nil {
+	if diff, err = workingDiff(checkoutRoot(dir), dir, "a.go", "", false); err != nil {
 		t.Fatal(err)
 	} else if !strings.Contains(diff, "+func A() {}") {
 		t.Fatalf("a modified file produced no usable diff:\n%s", diff)
@@ -918,7 +918,7 @@ func TestAnUntrackedDiffReadsTheResolvedPath(t *testing.T) {
 	initRepo(t, dir)
 	mustWrite(t, filepath.Join(dir, "new.go"), "package joined\n")
 	mustWrite(t, filepath.Join(dir, "checked.go"), "package checked\n")
-	diff, err := workingDiff(dir, "new.go", filepath.Join(dir, "checked.go"), true)
+	diff, err := workingDiff(checkoutRoot(dir), dir, "new.go", filepath.Join(dir, "checked.go"), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -941,7 +941,7 @@ func TestPartiallyStagedFileShowsBothHalves(t *testing.T) {
 	}
 	mustWrite(t, filepath.Join(dir, "a.go"), "one\nstaged\nunstaged\n")
 
-	diff, err := workingDiff(dir, "a.go", "", false)
+	diff, err := workingDiff(checkoutRoot(dir), dir, "a.go", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1418,7 +1418,7 @@ func TestContextSaysWhenThereIsNoGit(t *testing.T) {
 func TestOversizedInstructionsAreTruncatedAudibly(t *testing.T) {
 	dir := t.TempDir()
 	mustWrite(t, filepath.Join(dir, "CLAUDE.md"), strings.Repeat("x", maxInstructionBytes+5000))
-	name, body, ok := readInstructionFile(dir)
+	name, body, ok := readInstructionFile(checkoutRoot(dir), dir)
 	if !ok || name != "CLAUDE.md" {
 		t.Fatalf("instruction file not found: %q %v", name, ok)
 	}

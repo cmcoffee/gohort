@@ -119,7 +119,7 @@ func (c *toolCtx) readPre(rel string) preImage {
 	case st.Size() > maxJournalBytes:
 		p.why = "larger than " + HumanSize(maxJournalBytes)
 	default:
-		b, err := os.ReadFile(abs)
+		b, err := c.root().readFile(abs)
 		switch {
 		case err != nil:
 			p.why = "unreadable"

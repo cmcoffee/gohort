@@ -157,7 +157,7 @@ func (T *Anvil) projectContext(p Project, base string) string {
 		}
 	}
 
-	if name, body, ok := readInstructionFile(base); ok {
+	if name, body, ok := readInstructionFile(p.fsRoot(base), base); ok {
 		fmt.Fprintf(&b, "\n## %s: this project's own instructions\n\n"+
 			"These are the project's rules for whoever edits it. They OUTRANK your general habits: where they and your usual practice disagree, follow them and say so.\n\n%s\n", name, body)
 	}
@@ -174,14 +174,20 @@ func (T *Anvil) projectContext(p Project, base string) string {
 // Root only, not a walk. A nested CLAUDE.md governs its own subtree and
 // pulling every one of them into the prompt would both blow the budget and
 // apply a subdirectory's rules to the whole project.
-func readInstructionFile(base string) (name, body string, ok bool) {
+//
+// Read through root: a checkout's repository can carry its instruction file
+// as a link to anywhere, which would put that file in the agent's prompt.
+func readInstructionFile(root fsRoot, base string) (name, body string, ok bool) {
+	if root != "" {
+		base = string(root)
+	}
 	for _, candidate := range instructionFiles {
 		full := filepath.Join(base, candidate)
 		st, err := os.Stat(full)
 		if err != nil || st.IsDir() {
 			continue
 		}
-		raw, err := os.ReadFile(full)
+		raw, err := root.readFile(full)
 		if err != nil {
 			continue
 		}

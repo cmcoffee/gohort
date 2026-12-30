@@ -426,7 +426,7 @@ func (c *toolCtx) startAppTool() AgentToolDef {
 				if err := t.requireWritable(); err != nil {
 					return "", err
 				}
-				if _, existed, err := readIfPresent(t.abs); err != nil {
+				if _, existed, err := readIfPresent(t.root, t.abs); err != nil {
 					return "", err
 				} else if existed {
 					return "", fmt.Errorf("%s already exists in the project; move it aside, or write the app's files yourself (app_guide says how)", f)
@@ -434,10 +434,10 @@ func (c *toolCtx) startAppTool() AgentToolDef {
 			}
 			for _, f := range names {
 				t, _ := c.resolve(f)
-				if err := os.MkdirAll(filepath.Dir(t.abs), 0o755); err != nil {
+				if err := t.root.mkdirAll(filepath.Dir(t.abs), 0o755); err != nil {
 					return "", fmt.Errorf("make the folder for %s: %w", f, err)
 				}
-				if err := os.WriteFile(t.abs, files[f], 0o644); err != nil {
+				if err := t.root.writeFile(t.abs, files[f], 0o644); err != nil {
 					return "", fmt.Errorf("write %s: %w", f, err)
 				}
 				c.publish(journalWrite(c.udb, c.project.ID, c.session(), f, "", false, string(files[f]), false))
@@ -515,21 +515,25 @@ const appLiveMarker = ".live"
 
 // excludeFromGit keeps name out of the checkout's history without changing a
 // file of the project's own: the repository's local exclude list.
+//
+// Through the checkout's root: what runs in the checkout can write .git, and
+// a list left as a link would have this append a line wherever it led.
 func excludeFromGit(base, name string) error {
-	path := filepath.Join(base, ".git", "info", "exclude")
-	have, _ := os.ReadFile(path)
+	root := checkoutRoot(base)
+	path := filepath.Join(string(root), ".git", "info", "exclude")
+	have, _ := root.readFile(path)
 	for _, line := range strings.Split(string(have), "\n") {
 		if strings.TrimSpace(line) == name || strings.TrimSpace(line) == "/"+name {
 			return nil
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := root.mkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	if len(have) > 0 && have[len(have)-1] != '\n' {
 		have = append(have, '\n')
 	}
-	return os.WriteFile(path, append(have, []byte("/"+name+"\n")...), 0o644)
+	return root.writeFile(path, append(have, []byte("/"+name+"\n")...), 0o644)
 }
 
 // handleAppPreview builds the working copy and starts, or refreshes, the

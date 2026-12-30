@@ -475,12 +475,12 @@ func (c *toolCtx) readFileTool() AgentToolDef {
 			_, hasCount := args["line_count"]
 			if st.Size() > maxReadBytes {
 				if hasStart || hasCount {
-					return readFileWindow(abs, rel, intArg(args, "start_line", 1), intArg(args, "line_count", defaultReadTail))
+					return readFileWindow(t.root, abs, rel, intArg(args, "start_line", 1), intArg(args, "line_count", defaultReadTail))
 				}
 				return "", fmt.Errorf("%s is %s, too large to read whole. Pass start_line and line_count to read a window, or search_code to find the part you need",
 					rel, HumanSize(int64(st.Size())))
 			}
-			b, err := os.ReadFile(abs)
+			b, err := t.root.readFile(abs)
 			if err != nil {
 				return "", err
 			}
@@ -520,14 +520,14 @@ func (c *toolCtx) readFileTool() AgentToolDef {
 // count lines from start, numbered as a whole read numbers them, read line
 // by line so only the window is held, and the answer cut at maxReadBytes
 // with where to read on from.
-func readFileWindow(abs, rel string, start, count int) (string, error) {
+func readFileWindow(root fsRoot, abs, rel string, start, count int) (string, error) {
 	if start < 1 {
 		start = 1
 	}
 	if count < 1 {
 		count = defaultReadTail
 	}
-	f, err := os.Open(abs)
+	f, err := root.open(abs)
 	if err != nil {
 		return "", err
 	}
@@ -682,7 +682,7 @@ func (c *toolCtx) grep(re *regexp.Regexp, glob string, limit int) (hits []string
 		if glob != "" && !matchGlob(glob, rel) {
 			return nil
 		}
-		b, readErr := os.ReadFile(path)
+		b, readErr := c.root().readFile(path)
 		if readErr != nil || isBinary(b) {
 			return nil
 		}
@@ -784,7 +784,7 @@ func (c *toolCtx) editFileTool() AgentToolDef {
 				return "", err
 			}
 			abs := t.abs
-			before, existed, err := readIfPresent(abs)
+			before, existed, err := readIfPresent(t.root, abs)
 			if err != nil {
 				return "", err
 			}
@@ -808,7 +808,7 @@ func (c *toolCtx) editFileTool() AgentToolDef {
 			if err := c.notesFit(rel, before, after); err != nil {
 				return "", err
 			}
-			if err := writeFilePreservingMode(abs, after); err != nil {
+			if err := writeFilePreservingMode(t.root, abs, after); err != nil {
 				return "", err
 			}
 			e := journalWrite(c.udb, c.project.ID, c.session(), rel, before, true, after, false)
@@ -849,7 +849,7 @@ func (c *toolCtx) createFileTool() AgentToolDef {
 				return "", err
 			}
 			abs := t.abs
-			if _, existed, err := readIfPresent(abs); err != nil {
+			if _, existed, err := readIfPresent(t.root, abs); err != nil {
 				return "", err
 			} else if existed {
 				return "", fmt.Errorf("%s already exists; use edit_file to change it", rel)
@@ -857,10 +857,10 @@ func (c *toolCtx) createFileTool() AgentToolDef {
 			if err := c.notesFit(rel, "", content); err != nil {
 				return "", err
 			}
-			if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			if err := t.root.mkdirAll(filepath.Dir(abs), 0o755); err != nil {
 				return "", fmt.Errorf("create parent directory for %s: %w", rel, err)
 			}
-			if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
+			if err := t.root.writeFile(abs, []byte(content), 0o644); err != nil {
 				return "", fmt.Errorf("write %s: %w", rel, err)
 			}
 			e := journalWrite(c.udb, c.project.ID, c.session(), rel, "", false, content, false)
@@ -916,11 +916,11 @@ func (c *toolCtx) deleteFileTool() AgentToolDef {
 			if st.Size() > maxWriteBytes {
 				return "", fmt.Errorf("%s is %s, too large to record before deleting. Anvil will not delete what it cannot restore", rel, HumanSize(int64(st.Size())))
 			}
-			before, _, err := readIfPresent(abs)
+			before, _, err := readIfPresent(t.root, abs)
 			if err != nil {
 				return "", err
 			}
-			if err := os.Remove(abs); err != nil {
+			if err := t.root.remove(abs); err != nil {
 				return "", fmt.Errorf("delete %s: %w", rel, err)
 			}
 			e := journalWrite(c.udb, c.project.ID, c.session(), rel, before, true, "", true)
@@ -933,12 +933,11 @@ func (c *toolCtx) deleteFileTool() AgentToolDef {
 // writeFilePreservingMode writes content, keeping the file's existing
 // permission bits. Without this an edit to a checked-in script silently
 // clears its execute bit, and the breakage surfaces somewhere else entirely.
-func writeFilePreservingMode(abs, content string) error {
-	mode := os.FileMode(0o644)
-	if st, err := os.Stat(abs); err == nil {
-		mode = st.Mode().Perm()
-	}
-	if err := os.WriteFile(abs, []byte(content), mode); err != nil {
+//
+// Through root, a file already there is truncated in place and keeps its own
+// bits; only a new file takes 0644.
+func writeFilePreservingMode(root fsRoot, abs, content string) error {
+	if err := root.writeFile(abs, []byte(content), 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", filepath.Base(abs), err)
 	}
 	return nil

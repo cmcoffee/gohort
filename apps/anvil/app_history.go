@@ -91,7 +91,8 @@ func markCheckoutLive(user, slug, base string) error {
 	if err := excludeFromGit(base, orchestrate.AppLiveMarkerFile); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(base, orchestrate.AppLiveMarkerFile), []byte(mark), 0o644)
+	root := checkoutRoot(base)
+	return root.writeFile(filepath.Join(string(root), orchestrate.AppLiveMarkerFile), []byte(mark), 0o644)
 }
 
 // fetchAppHistory fetches the app's history into base's appHistoryRef.

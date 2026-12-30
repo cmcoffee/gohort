@@ -748,9 +748,11 @@ func workingChanges(base string) ([]WorkingChange, error) {
 // nothing, which renders as "no changes" for a file that is entirely new.
 // So it is diffed against emptiness here instead, using the same renderer the
 // edit journal uses, and comes back as the all-additions patch it actually is.
-func workingDiff(base, rel, abs string, untracked bool) (string, error) {
+//
+// root is what the untracked file is read through (fsroot.go).
+func workingDiff(root fsRoot, base, rel, abs string, untracked bool) (string, error) {
 	if untracked {
-		b, err := os.ReadFile(abs)
+		b, err := root.readFile(abs)
 		if err != nil {
 			return "", err
 		}

@@ -155,7 +155,8 @@ func revertEdit(udb Database, p Project, base string, e EditEntry) error {
 	if err != nil {
 		return err
 	}
-	current, existed, err := readIfPresent(abs)
+	root := p.fsRoot(base)
+	current, existed, err := readIfPresent(root, abs)
 	if err != nil {
 		return err
 	}
@@ -174,18 +175,14 @@ func revertEdit(udb Database, p Project, base string, e EditEntry) error {
 	}
 
 	if e.Kind == EditCreate {
-		if err := os.Remove(abs); err != nil {
+		if err := root.remove(abs); err != nil {
 			return fmt.Errorf("remove %s: %w", e.Path, err)
 		}
 	} else {
-		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		if err := root.mkdirAll(filepath.Dir(abs), 0o755); err != nil {
 			return fmt.Errorf("create parent of %s: %w", e.Path, err)
 		}
-		mode := os.FileMode(0o644)
-		if st, err := os.Stat(abs); err == nil {
-			mode = st.Mode().Perm()
-		}
-		if err := os.WriteFile(abs, []byte(e.Before), mode); err != nil {
+		if err := root.writeFile(abs, []byte(e.Before), 0o644); err != nil {
 			return fmt.Errorf("restore %s: %w", e.Path, err)
 		}
 	}
@@ -196,8 +193,8 @@ func revertEdit(udb Database, p Project, base string, e EditEntry) error {
 }
 
 // readIfPresent reads a file, distinguishing "not there" from "failed".
-func readIfPresent(abs string) (content string, existed bool, err error) {
-	b, err := os.ReadFile(abs)
+func readIfPresent(root fsRoot, abs string) (content string, existed bool, err error) {
+	b, err := root.readFile(abs)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", false, nil

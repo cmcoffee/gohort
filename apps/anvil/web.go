@@ -557,7 +557,7 @@ func (T *Anvil) handleWorktree(c *jsonapi.Call) (any, error) {
 		if err != nil {
 			return nil, jsonapi.BadRequest(err.Error())
 		}
-		diff, err := workingDiff(base, rel, abs, r.URL.Query().Get("untracked") == "1")
+		diff, err := workingDiff(p.fsRoot(base), base, rel, abs, r.URL.Query().Get("untracked") == "1")
 		if err != nil {
 			return nil, jsonapi.Status(http.StatusBadGateway, err.Error())
 		}
