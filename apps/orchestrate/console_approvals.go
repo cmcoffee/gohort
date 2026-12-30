@@ -338,7 +338,9 @@ func (T *OrchestrateApp) handleCredentialUpdateApply(call *jsonapi.Call, body st
 	}
 	c.Owner = user
 	// Empty secret => preserve the existing secret + enabled/secured state.
-	if err := Secure().Save(c, ""); err != nil {
+	// A new address reaches this network only when this request proved an
+	// administrator (GrantsInternalReach in core/sharing.go).
+	if err := Secure().Save(c.WithProvedSave(RequestIsAdmin(call.R)), ""); err != nil {
 		return nil, jsonapi.BadRequest(err.Error())
 	}
 	return jsonapi.Empty(http.StatusNoContent), nil

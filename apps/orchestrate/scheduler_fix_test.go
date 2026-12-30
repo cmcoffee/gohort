@@ -507,20 +507,41 @@ func TestAProposedMonitorIsCheckedBeforeTheFormIsFilled(t *testing.T) {
 // webhook has nothing to run.
 func TestTestMonitorOnlyReads(t *testing.T) {
 	ctx := context.Background()
-	if _, err := scheduleAssistTestMonitor(ctx, "u", "a", map[string]any{"watch": "watch", "tool_name": "call_shop", "tool_args": `{"method":"POST","url":"https://example.com/order"}`}); err == nil || !strings.Contains(err.Error(), "POST is not tested") {
+	if _, err := scheduleAssistTestMonitor(ctx, "u", "a", false, map[string]any{"watch": "watch", "tool_name": "call_shop", "tool_args": `{"method":"POST","url":"https://example.com/order"}`}); err == nil || !strings.Contains(err.Error(), "POST is not tested") {
 		t.Errorf("a POST through a credential was not refused: %v", err)
 	}
-	out, err := scheduleAssistTestMonitor(ctx, "u", "a", map[string]any{"watch": "poll", "check": "is it done?"})
+	out, err := scheduleAssistTestMonitor(ctx, "u", "a", false, map[string]any{"watch": "poll", "check": "is it done?"})
 	if err != nil || !strings.Contains(out, `"is it done?"`) || !strings.Contains(out, `"YES"`) {
 		t.Errorf("poll: %q %v", out, err)
 	}
-	if out, err := scheduleAssistTestMonitor(ctx, "u", "a", map[string]any{"watch": "webhook"}); err != nil || !strings.Contains(out, "nothing to test") {
+	if out, err := scheduleAssistTestMonitor(ctx, "u", "a", false, map[string]any{"watch": "webhook"}); err != nil || !strings.Contains(out, "nothing to test") {
 		t.Errorf("webhook: %q %v", out, err)
 	}
-	if _, err := scheduleAssistTestMonitor(ctx, "u", "a", map[string]any{"watch": "http_poll"}); err == nil {
+	if _, err := scheduleAssistTestMonitor(ctx, "u", "a", false, map[string]any{"watch": "http_poll"}); err == nil {
 		t.Error("an http_poll test with no url ran")
 	}
-	if _, err := scheduleAssistTestMonitor(ctx, "u", "a", map[string]any{"watch": "watch", "tool_name": "x", "tool_args": "nope"}); err == nil {
+	if _, err := scheduleAssistTestMonitor(ctx, "u", "a", false, map[string]any{"watch": "watch", "tool_name": "x", "tool_args": "nope"}); err == nil {
 		t.Error("arguments that are not JSON were taken")
+	}
+}
+
+// The schedule assistant's test_monitor probes with the reach a monitor
+// saved from the same request would get: the tool is built with the
+// request's proof, and an unproved administrator's probe stays on public
+// addresses (0.9.1350).
+func TestTheAssistantsProbeTakesTheRequestsProof(t *testing.T) {
+	root := depStores(t, "boss")
+	root.Set(AuthTable, "user:boss", AuthUser{Username: "boss", Admin: true})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }))
+	defer srv.Close()
+	args := map[string]any{"watch": "http_poll", "url": srv.URL, "compare_op": "==", "threshold": "ok"}
+	if _, err := scheduleAssistTestMonitorTool("boss", "a", false).Handler(context.Background(), args); err == nil {
+		t.Error("an unproved administrator's probe reached a loopback address")
+	}
+	if out, err := scheduleAssistTestMonitorTool("boss", "a", true).Handler(context.Background(), args); err != nil || !strings.Contains(out, "ok") {
+		t.Errorf("a proved administrator's probe: %q %v", out, err)
+	}
+	if !strings.Contains(readFile(t, "scheduler_fix.go"), "scheduleAssistTestMonitorTool(user, agentID, RequestIsAdmin(r))") {
+		t.Error("the assistant no longer builds its probe with the request's proof")
 	}
 }

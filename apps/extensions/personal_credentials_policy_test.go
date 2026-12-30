@@ -131,3 +131,49 @@ func TestAnAdministratorPassesThePolicyOnlyWhenProved(t *testing.T) {
 		t.Errorf("an unproved administrator moved an MCP server elsewhere and kept its approval: %+v", s)
 	}
 }
+
+// A credential or MCP server an administrator saves is marked to reach this
+// network only when the save proved them one; an edit from an unlisted
+// address (the security settings included) grants nothing (0.9.1350).
+func TestAnAdministratorsSaveMarksInternalReachOnlyWhenProved(t *testing.T) {
+	app, req := authedExtensions(t)
+	AuthDB().Set(AuthTable, "user:alice", AuthUser{Username: "alice", Admin: true})
+	post := func(path, body string) int {
+		r := req("POST", path)
+		r.Body = readCloser(body)
+		w := httptest.NewRecorder()
+		serve(app)(w, r)
+		return w.Code
+	}
+	prev := netgate.LoadAdminAllowedIPsFunc
+	t.Cleanup(func() { netgate.LoadAdminAllowedIPsFunc = prev })
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+	if code := post("/api/credentials", `{"name":"far","type":"bearer","base_url":"https://far.test","secret":"k"}`); code >= 300 {
+		t.Fatalf("save: %d", code)
+	}
+	if code := post("/api/credentials?action=security&name=far", `{"reach":"tools","ask":"never"}`); code >= 300 {
+		t.Fatalf("security: %d", code)
+	}
+	if c, _ := Secure().LoadUser("alice", "far"); c.InternalReach {
+		t.Error("an unproved administrator's credential, or its security settings, was marked for this network")
+	}
+	if code := post("/api/mcp-servers", `{"name":"far","url":"https://mcp.invalid/mcp"}`); code >= 300 {
+		t.Fatalf("mcp: %d", code)
+	}
+	if s, _ := mcppersonal.Load("alice", "far"); s.InternalReach {
+		t.Error("an unproved administrator's MCP server was marked for this network")
+	}
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "192.0.2.0/24" }
+	post("/api/credentials", `{"name":"near","type":"bearer","base_url":"https://near.test","secret":"k"}`)
+	if c, _ := Secure().LoadUser("alice", "near"); !c.InternalReach {
+		t.Error("a proved administrator's credential was not marked for this network")
+	}
+	post("/api/mcp-servers", `{"name":"near","url":"https://mcp.invalid/mcp"}`)
+	if s, _ := mcppersonal.Load("alice", "near"); !s.InternalReach {
+		t.Error("a proved administrator's MCP server was not marked for this network")
+	}
+	post("/api/credentials?action=security&name=far", `{"reach":"tools","ask":"never"}`)
+	if c, _ := Secure().LoadUser("alice", "far"); !c.InternalReach {
+		t.Error("a proved administrator's security save did not mark the credential")
+	}
+}

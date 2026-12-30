@@ -228,6 +228,9 @@ func (T *Servitor) handleApplianceSave(c *jsonapi.Call, req Appliance) (any, err
 	targetUDB := udb
 	owner := userID
 	wasIsolated := false
+	// before is the stored record an edit replaces, for the marks a save
+	// keeps (repoReachOnSave).
+	var before Appliance
 	// Preserve sensitive/derived fields when updating without re-supplying them.
 	if !isNew {
 		existing, exOwner, exUDB, found := T.resolveAppliance(userID, udb, req.ID)
@@ -248,6 +251,7 @@ func (T *Servitor) handleApplianceSave(c *jsonapi.Call, req Appliance) (any, err
 		targetUDB = exUDB
 		owner = exOwner
 		wasIsolated = existing.Isolated
+		before = existing
 		// Only the owner marks their system isolated: an admin who may edit
 		// it does not decide that the owner's commands stop asking.
 		if userID != exOwner {
@@ -340,11 +344,12 @@ func (T *Servitor) handleApplianceSave(c *jsonapi.Call, req Appliance) (any, err
 	if !runsCommands(req.Type) || !req.Isolated {
 		req.Isolated, req.IsolatedEgress = false, false
 	}
-	if req.Isolated && !wasIsolated && !isolatedAllowedFor(owner) {
+	if req.Isolated && !wasIsolated && !isolatedMayBeMarked(owner, servitorIsAdmin(c.R)) {
 		return nil, jsonapi.BadRequest("marking a system isolated is not allowed here: an administrator decides who may, under Site settings, Servitor")
 	}
 	// A repo is cloned on THIS server; refuse a source it must not reach
 	// before the record exists to be cloned (see validateRepoSource).
+	req.RepoAdminReach = repoReachOnSave(req, before, !isNew, owner, servitorIsAdmin(c.R))
 	if req.Type == "repo" {
 		if req.RepoPath != "" {
 			// One source or the other: a folder has no remote, branch or
@@ -353,7 +358,7 @@ func (T *Servitor) handleApplianceSave(c *jsonapi.Call, req Appliance) (any, err
 			if _, err := repoLocalRoot(req.RepoPath, UserIsAdmin(owner)); err != nil {
 				return nil, jsonapi.BadRequest(err.Error())
 			}
-		} else if err := validateRepoSource(req.RepoURL, req.RepoBranch, UserIsAdmin(owner)); err != nil {
+		} else if err := validateRepoSource(req.RepoURL, req.RepoBranch, req.RepoAdminReach); err != nil {
 			return nil, jsonapi.BadRequest(err.Error())
 		}
 	}

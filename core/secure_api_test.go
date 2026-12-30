@@ -1101,7 +1101,7 @@ func TestLedgerRowsFromBeforeTheFieldDecode(t *testing.T) {
 func shareTestCred(t *testing.T, owner, name, pattern string) {
 	t.Helper()
 	if err := Secure().Save(SecureCredential{Name: name, Type: SecureCredNone, Owner: owner,
-		AllowedURLPattern: pattern}, ""); err != nil {
+		AllowedURLPattern: pattern}.WithProvedSave(true), ""); err != nil {
 		t.Fatalf("save %s/%s: %v", owner, name, err)
 	}
 }
@@ -1273,7 +1273,7 @@ func lendTestServer(t *testing.T) (*httptest.Server, *[]string) {
 	}))
 	t.Cleanup(srv.Close)
 	if err := Secure().Save(SecureCredential{Name: "jira", Type: SecureCredBearer, Owner: "alice",
-		AllowedURLPattern: imageHostPattern(srv.URL)}, "alice-key"); err != nil {
+		AllowedURLPattern: imageHostPattern(srv.URL)}.WithProvedSave(true), "alice-key"); err != nil {
 		t.Fatal(err)
 	}
 	if err := Secure().LendForAgent("alice", "jira", "a1", []string{"bob"}, false); err != nil {
@@ -1461,7 +1461,7 @@ func TestTheirOwnKeyNeverFollowsTheCredentialElsewhere(t *testing.T) {
 	if err := Secure().DeleteUser("alice", "jira"); err != nil {
 		t.Fatal(err)
 	}
-	if err := Secure().Save(SecureCredential{Name: "jira", Type: SecureCredBearer, Owner: "alice", AllowedURLPattern: imageHostPattern(srv.URL)}, "alice-key"); err != nil {
+	if err := Secure().Save(SecureCredential{Name: "jira", Type: SecureCredBearer, Owner: "alice", AllowedURLPattern: imageHostPattern(srv.URL)}.WithProvedSave(true), "alice-key"); err != nil {
 		t.Fatal(err)
 	}
 	if err := Secure().LendForAgent("alice", "jira", "a1", []string{"bob"}, false); err != nil {
@@ -1478,7 +1478,7 @@ func TestTheirOwnKeyNeverFollowsTheCredentialElsewhere(t *testing.T) {
 	if err := Secure().DeleteUser("alice", "jira"); err != nil {
 		t.Fatal(err)
 	}
-	if err := Secure().Save(SecureCredential{Name: "jira", Type: SecureCredBearer, Owner: "alice", AllowedURLPattern: imageHostPattern(other.URL)}, "alice-key"); err != nil {
+	if err := Secure().Save(SecureCredential{Name: "jira", Type: SecureCredBearer, Owner: "alice", AllowedURLPattern: imageHostPattern(other.URL)}.WithProvedSave(true), "alice-key"); err != nil {
 		t.Fatal(err)
 	}
 	if err := Secure().LendForAgent("alice", "jira", "a1", []string{"bob"}, false); err != nil {
@@ -2986,7 +2986,7 @@ func TestPersonalCredentialsKeepToPublicAddresses(t *testing.T) {
 			t.Errorf("alice's draft at %s was saved", base)
 		}
 	}
-	if err := s.Save(SecureCredential{Name: "fw", Type: SecureCredBearer, BaseURL: "https://192.168.1.1", Owner: "root"}, "k"); err != nil {
+	if err := s.Save(SecureCredential{Name: "fw", Type: SecureCredBearer, BaseURL: "https://192.168.1.1", Owner: "root"}.WithProvedSave(true), "k"); err != nil {
 		t.Errorf("an administrator's own credential may name the LAN: %v", err)
 	}
 	if err := s.Save(SecureCredential{Name: "local", Type: SecureCredBearer, BaseURL: srv.URL}, "k"); err != nil {
@@ -3414,7 +3414,7 @@ func appRunTestCred(t *testing.T) (*httptest.Server, *[]string) {
 		_, _ = w.Write([]byte(`{}`))
 	}))
 	t.Cleanup(srv.Close)
-	if err := Secure().Save(SecureCredential{Name: "wiki", Type: SecureCredBearer, Owner: "alice", BaseURL: srv.URL, AllowedURLPattern: imageHostPattern(srv.URL)}, "alice-key"); err != nil {
+	if err := Secure().Save(SecureCredential{Name: "wiki", Type: SecureCredBearer, Owner: "alice", BaseURL: srv.URL, AllowedURLPattern: imageHostPattern(srv.URL)}.WithProvedSave(true), "alice-key"); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 	return srv, &seen
@@ -3856,14 +3856,14 @@ func TestADeploymentAppReachesTheDeploymentsKeyAsLent(t *testing.T) {
 		t.Errorf("a person allowed the key was narrowed by the app's lend: %v", err)
 	}
 	// The deployment's lend before the owner's lend of a key of the same name.
-	if err := Secure().Save(SecureCredential{Name: "news", Type: SecureCredBearer, Owner: "alice", BaseURL: srv.URL, AllowedURLPattern: pattern}, "alice-key"); err != nil {
+	if err := Secure().Save(SecureCredential{Name: "news", Type: SecureCredBearer, Owner: "alice", BaseURL: srv.URL, AllowedURLPattern: pattern}.WithProvedSave(true), "alice-key"); err != nil {
 		t.Fatal(err)
 	}
 	if err := call(run("alice", "bob", "read"), "GET"); err != nil || last() != "GET Bearer deploy-key" {
 		t.Errorf("the owner's lend went ahead of the deployment's: %v %q", err, last())
 	}
 	// The person's own credential before either.
-	if err := Secure().Save(SecureCredential{Name: "news", Type: SecureCredBearer, Owner: "bob", BaseURL: srv.URL, AllowedURLPattern: pattern}, "bob-key"); err != nil {
+	if err := Secure().Save(SecureCredential{Name: "news", Type: SecureCredBearer, Owner: "bob", BaseURL: srv.URL, AllowedURLPattern: pattern}.WithProvedSave(true), "bob-key"); err != nil {
 		t.Fatal(err)
 	}
 	if err := call(run("alice", "bob", "read"), "GET"); err != nil || last() != "GET Bearer bob-key" {
@@ -3912,5 +3912,72 @@ func TestATypedCredentialNameIsMadeIntoOne(t *testing.T) {
 	}
 	if got := s.TypedName("bob", "old__name"); got != "old_name" {
 		t.Errorf("someone else's record kept bob's typed name: %q", got)
+	}
+}
+
+// An administrator's personal credential reaches internal addresses only
+// when a save proved them one: refused on an unproved save, a draft
+// included, and at dispatch for one saved before the mark, with how to get
+// it back. An unproved edit that keeps its addresses keeps the mark; one
+// that points it elsewhere loses it (0.9.1350).
+func TestAnAdministratorsCredentialReachesTheLANOnlyFromAProvedSave(t *testing.T) {
+	s := reachFixture(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{}`)) }))
+	defer srv.Close()
+	err := s.Save(SecureCredential{Name: "fw", Type: SecureCredBearer, BaseURL: "https://192.168.1.1", Owner: "root", InternalReach: true}, "k")
+	if err == nil || !strings.Contains(err.Error(), "admin_allowed_ips") {
+		t.Errorf("an unproved administrator's credential named the LAN, or the refusal does not say how: %v", err)
+	}
+	if err := s.SaveAPIDraft(SecureCredential{Name: "fw", Type: SecureCredBearer, BaseURL: "https://192.168.1.1", Owner: "root"}); err == nil {
+		t.Error("an unproved administrator's draft named the LAN")
+	}
+	if err := s.SaveAPIDraft(SecureCredential{Name: "fw2", Type: SecureCredBearer, BaseURL: "https://192.168.1.1", Owner: "root"}.WithProvedSave(true)); err != nil {
+		t.Errorf("a proved administrator's draft: %v", err)
+	}
+	if err := s.CheckConfig(SecureCredential{Name: "fw3", Type: SecureCredBearer, BaseURL: "https://192.168.1.1", Owner: "root"}); err == nil {
+		t.Error("an unproved proposal for an administrator's credential named the LAN")
+	}
+	if err := s.CheckConfig(SecureCredential{Name: "fw3", Type: SecureCredBearer, BaseURL: "https://192.168.1.1", Owner: "root"}.WithProvedSave(true)); err != nil {
+		t.Errorf("a proved proposal for an administrator's credential: %v", err)
+	}
+
+	// Saved before the mark: held at dispatch, saying how to get it back.
+	s.db.Set(secureAPITable, credStoreKey("root", "old"), SecureCredential{Name: "old", Type: SecureCredNone, BaseURL: srv.URL, Owner: "root"})
+	if _, err := s.DispatchToolCall(&ToolSession{Username: "root"}, "old", srv.URL+"/x", "GET", ""); err == nil || !strings.Contains(err.Error(), "admin_allowed_ips") {
+		t.Errorf("an administrator's credential from before the mark reached the LAN, or did not say how: %v", err)
+	}
+	if err := s.Save(SecureCredential{Name: "old", Type: SecureCredNone, BaseURL: srv.URL, Owner: "root"}.WithProvedSave(true), ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DispatchToolCall(&ToolSession{Username: "root"}, "old", srv.URL+"/x", "GET", ""); err != nil {
+		t.Errorf("re-saved from a proved request it still cannot reach the LAN: %v", err)
+	}
+	c, _ := s.LoadUser("root", "old")
+	c.Description = "the NAS"
+	if err := s.Save(c, ""); err != nil {
+		t.Errorf("an unproved edit that keeps the address lost the mark: %v", err)
+	}
+	c.AlsoCovers = []string{"https://10.0.0.9"}
+	if err := s.Save(c, ""); err == nil {
+		t.Error("an unproved edit that sends it somewhere else kept the mark")
+	}
+	c.AlsoCovers = nil
+	c.BaseURL = "https://10.0.0.9"
+	if err := s.Save(c, ""); err == nil {
+		t.Error("an unproved edit that moves its base address kept the mark")
+	}
+	// A mark on a credential whose owner is not an administrator reaches
+	// nothing inside.
+	s.db.Set(secureAPITable, credStoreKey("alice", "stale"), SecureCredential{Name: "stale", Type: SecureCredNone, BaseURL: srv.URL, Owner: "alice", InternalReach: true})
+	if _, err := s.DispatchToolCall(&ToolSession{Username: "alice"}, "stale", srv.URL+"/x", "GET", ""); err == nil {
+		t.Error("a marked credential of someone who is not an administrator reached the LAN")
+	}
+	if !sameCredentialReach(SecureCredential{BaseURL: "https://a.test/x", AlsoCovers: []string{"https://b.test", " HTTPS://C.test "}},
+		SecureCredential{BaseURL: "HTTPS://a.test/y", AlsoCovers: []string{"https://c.test", "https://b.test"}}) {
+		t.Error("the same places, written differently, read as moved")
+	}
+	if sameCredentialReach(SecureCredential{BaseURL: "https://a.test", AllowedURLPattern: "https://a.test/*"},
+		SecureCredential{BaseURL: "https://a.test", AllowedURLPattern: "https://*"}) {
+		t.Error("a wider pattern read as the same places")
 	}
 }

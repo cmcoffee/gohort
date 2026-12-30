@@ -74,7 +74,7 @@ func TestAPersonalServerReachesPublicAddressesOnly(t *testing.T) {
 	if err := Save(Server{Owner: "dana", Name: "pub", URL: "https://mcp.example.com/mcp"}, "", false); err != nil {
 		t.Errorf("a public https server: %v", err)
 	}
-	if err := Save(Server{Owner: "boss", Name: "nas", URL: "http://10.0.0.4/mcp"}, "", false); err != nil {
+	if err := Save(Server{Owner: "boss", Name: "nas", URL: "http://10.0.0.4/mcp"}.WithProvedSave(true), "", false); err != nil {
 		t.Errorf("an administrator's internal server: %v", err)
 	}
 	if err := Save(Server{Owner: "dana", Name: "Bad Name", URL: "https://mcp.example.com/mcp"}, "", false); err == nil {
@@ -131,7 +131,7 @@ func TestTheOwnersToolsReachTheServer(t *testing.T) {
 	withStore(t)
 	srv := fakeMCP(t)
 	// An administrator's own, so the test server's loopback address is allowed.
-	if err := Save(Server{Owner: "boss", Name: "tracker", URL: srv.URL, Auth: AuthBearer}, "sekret", false); err != nil {
+	if err := Save(Server{Owner: "boss", Name: "tracker", URL: srv.URL, Auth: AuthBearer}.WithProvedSave(true), "sekret", false); err != nil {
 		t.Fatal(err)
 	}
 	s, err := Check(context.Background(), "boss", "tracker")
@@ -178,13 +178,13 @@ func TestTheOwnersToolsReachTheServer(t *testing.T) {
 func TestMovingAServerDropsWhatItWasGiven(t *testing.T) {
 	withStore(t)
 	srv := fakeMCP(t)
-	if err := Save(Server{Owner: "boss", Name: "tracker", URL: srv.URL, Auth: AuthBearer}, "sekret", false); err != nil {
+	if err := Save(Server{Owner: "boss", Name: "tracker", URL: srv.URL, Auth: AuthBearer}.WithProvedSave(true), "sekret", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Check(context.Background(), "boss", "tracker"); err != nil {
 		t.Fatal(err)
 	}
-	if err := Save(Server{Owner: "boss", Name: "tracker", URL: "https://elsewhere.example.com/mcp", Auth: AuthBearer}, "", false); err != nil {
+	if err := Save(Server{Owner: "boss", Name: "tracker", URL: "https://elsewhere.example.com/mcp", Auth: AuthBearer}.WithProvedSave(true), "", false); err != nil {
 		t.Fatal(err)
 	}
 	s, _ := Load("boss", "tracker")
@@ -201,11 +201,14 @@ func TestMovingAServerDropsWhatItWasGiven(t *testing.T) {
 func TestTheDialIsCheckedToo(t *testing.T) {
 	withStore(t)
 	srv := fakeMCP(t)
-	if _, err := httpClient("dana").Get(srv.URL); err == nil {
+	if _, err := httpClient(Server{Owner: "dana", InternalReach: true}).Get(srv.URL); err == nil {
 		t.Error("someone who is not an administrator reached a loopback address")
 	}
-	if resp, err := httpClient("boss").Get(srv.URL); err != nil {
-		t.Errorf("an administrator's client: %v", err)
+	if _, err := httpClient(Server{Owner: "boss"}).Get(srv.URL); err == nil {
+		t.Error("an administrator's server saved without the proof reached a loopback address")
+	}
+	if resp, err := httpClient(Server{Owner: "boss", InternalReach: true}).Get(srv.URL); err != nil {
+		t.Errorf("a marked administrator's client: %v", err)
 	} else {
 		resp.Body.Close()
 	}
@@ -218,7 +221,7 @@ func TestNamesStayPutWhenAServerIsSwitchedOff(t *testing.T) {
 	srv := fakeMCP(t)
 	// "a_search" + "issues" and "a" + "search_issues" both come out a_search_issues.
 	for _, name := range []string{"a", "a_search"} {
-		if err := Save(Server{Owner: "boss", Name: name, URL: srv.URL}, "", false); err != nil {
+		if err := Save(Server{Owner: "boss", Name: name, URL: srv.URL}.WithProvedSave(true), "", false); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := Check(context.Background(), "boss", name); err != nil {
@@ -255,7 +258,7 @@ func TestNamesStayPutWhenAServerIsSwitchedOff(t *testing.T) {
 func TestOneToolAndAskingFirst(t *testing.T) {
 	withStore(t)
 	srv := fakeMCP(t)
-	if err := Save(Server{Owner: "boss", Name: "tracker", URL: srv.URL, OneTool: true}, "", false); err != nil {
+	if err := Save(Server{Owner: "boss", Name: "tracker", URL: srv.URL, OneTool: true}.WithProvedSave(true), "", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Check(context.Background(), "boss", "tracker"); err != nil {
@@ -297,13 +300,13 @@ func TestOneToolAndAskingFirst(t *testing.T) {
 func TestASignInWithAnAPICredential(t *testing.T) {
 	withStore(t)
 	srv := fakeMCP(t)
-	if err := Save(Server{Owner: "boss", Name: "creds", URL: srv.URL, Auth: AuthCredential, Credential: "nothing"}, "", false); err == nil {
+	if err := Save(Server{Owner: "boss", Name: "creds", URL: srv.URL, Auth: AuthCredential, Credential: "nothing"}.WithProvedSave(true), "", false); err == nil {
 		t.Error("a server was saved naming a credential that does not exist")
 	}
-	if err := Secure().Save(SecureCredential{Name: "trk", Type: SecureCredBearer, BaseURL: srv.URL, Owner: "boss"}, "cred-key"); err != nil {
+	if err := Secure().Save(SecureCredential{Name: "trk", Type: SecureCredBearer, BaseURL: srv.URL, Owner: "boss"}.WithProvedSave(true), "cred-key"); err != nil {
 		t.Fatal(err)
 	}
-	if err := Save(Server{Owner: "boss", Name: "creds", URL: srv.URL, Auth: AuthCredential, Credential: "trk"}, "", false); err != nil {
+	if err := Save(Server{Owner: "boss", Name: "creds", URL: srv.URL, Auth: AuthCredential, Credential: "trk"}.WithProvedSave(true), "", false); err != nil {
 		t.Fatal(err)
 	}
 	if s, err := Check(context.Background(), "boss", "creds"); err != nil || len(s.Tools) != 2 {
@@ -382,7 +385,7 @@ func fakeOAuthMCPWith(t *testing.T, dcr bool, seen func(url.Values)) *httptest.S
 func TestASignInWithOAuth(t *testing.T) {
 	withStore(t)
 	srv := fakeOAuthMCP(t)
-	if err := Save(Server{Owner: "boss", Name: "hosted", URL: srv.URL + "/mcp", Auth: AuthOAuth}, "", false); err != nil {
+	if err := Save(Server{Owner: "boss", Name: "hosted", URL: srv.URL + "/mcp", Auth: AuthOAuth}.WithProvedSave(true), "", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Check(context.Background(), "boss", "hosted"); err == nil || !strings.Contains(err.Error(), "Connect") {
@@ -425,10 +428,10 @@ func TestASignInWithOAuth(t *testing.T) {
 		t.Errorf("the call: %q %v", out, err)
 	}
 	// The same address keeps it; another drops it.
-	if err := Save(Server{Owner: "boss", Name: "hosted", URL: srv.URL + "/mcp", Auth: AuthOAuth, OneTool: true}, "", false); err != nil || !Connected("boss", "hosted") {
+	if err := Save(Server{Owner: "boss", Name: "hosted", URL: srv.URL + "/mcp", Auth: AuthOAuth, OneTool: true}.WithProvedSave(true), "", false); err != nil || !Connected("boss", "hosted") {
 		t.Errorf("an edit in place dropped the sign-in: %v", err)
 	}
-	if err := Save(Server{Owner: "boss", Name: "hosted", URL: "https://mcp.example.com/mcp", Auth: AuthOAuth}, "", false); err != nil || Connected("boss", "hosted") {
+	if err := Save(Server{Owner: "boss", Name: "hosted", URL: "https://mcp.example.com/mcp", Auth: AuthOAuth}.WithProvedSave(true), "", false); err != nil || Connected("boss", "hosted") {
 		t.Errorf("a server moved elsewhere kept the sign-in: %v", err)
 	}
 	if _, ok := MCP().Load("personal:boss/hosted"); ok {
@@ -444,13 +447,13 @@ func TestASignInWithAClientRegisteredByHand(t *testing.T) {
 	var form url.Values
 	srv := fakeOAuthMCPWith(t, false, func(f url.Values) { form = f })
 	const cb = "https://gohort.example.com/account/mcp/callback"
-	if err := Save(Server{Owner: "boss", Name: "manual", URL: srv.URL + "/mcp", Auth: AuthOAuth}, "", false); err != nil {
+	if err := Save(Server{Owner: "boss", Name: "manual", URL: srv.URL + "/mcp", Auth: AuthOAuth}.WithProvedSave(true), "", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := StartConnect("boss", "manual", cb); err == nil || !strings.Contains(err.Error(), "Client ID") {
 		t.Fatalf("a provider with no registration should say to register an app: %v", err)
 	}
-	if err := Save(Server{Owner: "boss", Name: "manual", URL: srv.URL + "/mcp", Auth: AuthOAuth, OAuthClientID: "my-app", OAuthScopes: "read  write"}, "app-secret", false); err != nil {
+	if err := Save(Server{Owner: "boss", Name: "manual", URL: srv.URL + "/mcp", Auth: AuthOAuth, OAuthClientID: "my-app", OAuthScopes: "read  write"}.WithProvedSave(true), "app-secret", false); err != nil {
 		t.Fatal(err)
 	}
 	authURL, err := StartConnect("boss", "manual", cb)
@@ -472,10 +475,10 @@ func TestASignInWithAClientRegisteredByHand(t *testing.T) {
 		t.Fatalf("after signing in: %+v", s)
 	}
 	// Saved again as it is, the secret and the sign-in stay.
-	if err := Save(Server{Owner: "boss", Name: "manual", URL: srv.URL + "/mcp", Auth: AuthOAuth, OAuthClientID: "my-app", OAuthScopes: "read write"}, "", false); err != nil || !Connected("boss", "manual") {
+	if err := Save(Server{Owner: "boss", Name: "manual", URL: srv.URL + "/mcp", Auth: AuthOAuth, OAuthClientID: "my-app", OAuthScopes: "read write"}.WithProvedSave(true), "", false); err != nil || !Connected("boss", "manual") {
 		t.Errorf("an unchanged save dropped the sign-in: %v", err)
 	}
-	if err := Save(Server{Owner: "boss", Name: "manual", URL: srv.URL + "/mcp", Auth: AuthOAuth, OAuthClientID: "other-app", OAuthScopes: "read write"}, "", false); err != nil || Connected("boss", "manual") {
+	if err := Save(Server{Owner: "boss", Name: "manual", URL: srv.URL + "/mcp", Auth: AuthOAuth, OAuthClientID: "other-app", OAuthScopes: "read write"}.WithProvedSave(true), "", false); err != nil || Connected("boss", "manual") {
 		t.Errorf("a new client kept the old one's sign-in: %v", err)
 	}
 	authURL, err = StartConnect("boss", "manual", cb)
@@ -526,5 +529,37 @@ func TestAServerNameIsMadeIntoOne(t *testing.T) {
 		if got := TypedName(typed); got != want {
 			t.Errorf("%q saved as %q, want %q", typed, got, want)
 		}
+	}
+}
+
+// An administrator's server is on this network only when a save proved them
+// one: the name alone, from an address off admin_allowed_ips, is held to
+// public addresses with how to get it back; an unproved edit on the same
+// origin keeps the mark, one that moves it loses it, and sign-in follows the
+// mark (0.9.1350).
+func TestAnAdministratorsServerIsOnThisNetworkOnlyFromAProvedSave(t *testing.T) {
+	withStore(t)
+	srv := fakeMCP(t)
+	err := Save(Server{Owner: "boss", Name: "nas", URL: "https://10.0.0.4/mcp", InternalReach: true}, "", false)
+	if err == nil || !strings.Contains(err.Error(), "admin_allowed_ips") {
+		t.Errorf("an unproved administrator's server was put on this network, or the refusal does not say how: %v", err)
+	}
+	if err := Save(Server{Owner: "boss", Name: "nas", URL: srv.URL}, "", false); err == nil {
+		t.Error("an unproved administrator's plain-http server on loopback was saved")
+	}
+	if err := Save(Server{Owner: "boss", Name: "nas", URL: srv.URL}.WithProvedSave(true), "", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(Server{Owner: "boss", Name: "nas", URL: srv.URL + "/v2", Auth: AuthOAuth}, "", false); err != nil {
+		t.Errorf("an unproved edit on the same origin lost the mark: %v", err)
+	}
+	if _, err := StartConnect("boss", "nas", "https://gohort.example.test/cb"); err != nil && strings.Contains(err.Error(), "public addresses") {
+		t.Errorf("the marked server's sign-in was held to public addresses: %v", err)
+	}
+	if err := Save(Server{Owner: "boss", Name: "nas", URL: "https://10.0.0.5/mcp"}, "", false); err == nil {
+		t.Error("an unproved edit that moved the server kept the mark")
+	}
+	if err := Save(Server{Owner: "dana", Name: "nas", URL: "https://10.0.0.4/mcp"}.WithProvedSave(true), "", false); err == nil {
+		t.Error("a save proved for someone who is not an administrator put their server on this network")
 	}
 }

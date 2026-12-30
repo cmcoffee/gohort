@@ -71,6 +71,17 @@ func isolatedAllowedFor(owner string) bool {
 	return false
 }
 
+// isolatedMayBeMarked reports whether a save may turn isolated ON for
+// owner's system. Under Administrators only, the save must have proved one
+// (an address on admin_allowed_ips): the owner's name alone, from anywhere
+// else, is anybody's. A mark already on is kept either way, as before.
+func isolatedMayBeMarked(owner string, proved bool) bool {
+	if !isolatedAllowedFor(owner) {
+		return false
+	}
+	return TuneInt(isolatedTunable) == isolatedEveryone || proved
+}
+
 // runsCommands is whether the switch means anything on a system of this type:
 // an SSH machine. A local command system runs on the gohort server itself,
 // which is never the isolated box, and the other kinds run no commands.

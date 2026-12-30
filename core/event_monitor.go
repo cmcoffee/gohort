@@ -168,6 +168,14 @@ type EventMonitor struct {
 	Regex     string `json:"regex,omitempty"`      // alternative extraction: first capture group (or whole match)
 	CompareOp string `json:"compare_op,omitempty"` // < > <= >= == != contains
 	Threshold string `json:"threshold,omitempty"`  // value compared against the extracted one
+	// InternalReach lets the poll reach internal addresses. SaveEventMonitor
+	// works it out (GrantsInternalReach in sharing.go), never the caller: granted by a save
+	// that proved its administrator owner, kept while the URL's origin
+	// stays. Not in JSON, so no import or body sets it.
+	InternalReach bool `json:"-"`
+	// provedSave is this save having proved an administrator (WithProvedSave).
+	// Unexported: never stored.
+	provedSave bool
 
 	// watch kind — capture a tool call, hash its output, wake on change.
 	ToolName string         `json:"tool_name,omitempty"` // tool invoked each interval; its output is hashed
@@ -472,6 +480,7 @@ func SaveEventMonitor(db Database, m EventMonitor) {
 		m.WakeAgent, m.WakeBrief = f(m.Owner, m.WakeAgent, m.WakeBrief)
 	}
 	key := eventKey(m.Owner, m.Name)
+	m.InternalReach = monitorReachOnSave(db, key, m)
 	tok := m.Token
 	m.Token = ""
 	db.Set(eventMonitorsTable, key, m)
@@ -480,6 +489,28 @@ func SaveEventMonitor(db Database, m EventMonitor) {
 	} else {
 		db.Unset(eventTokensTable, key)
 	}
+}
+
+// WithProvedSave marks m's save as one that proved an administrator (a
+// request from an address on admin_allowed_ips, or a turn that carried that
+// proof), which grants its owner's poll internal reach.
+func (m EventMonitor) WithProvedSave(proved bool) EventMonitor {
+	m.provedSave = proved
+	return m
+}
+
+// monitorReachOnSave is the internal-reach mark a save stores: granted by a
+// proved administrator's save, kept from the stored record while the URL's
+// origin stays, otherwise off.
+func monitorReachOnSave(db Database, key string, m EventMonitor) bool {
+	if GrantsInternalReach(m.Owner, m.provedSave) {
+		return true
+	}
+	var prev EventMonitor
+	if db.Get(eventMonitorsTable, key, &prev) {
+		return KeepsInternalReach(prev.InternalReach, prev.URL, m.URL)
+	}
+	return false
 }
 
 // GetEventMonitor fetches one definition, owner-scoped.
@@ -2272,17 +2303,22 @@ func punctuationOnlyLine(t string) bool {
 // via JSONPath, then Regex, else the whole (trimmed) body. Body is capped at
 // 1 MiB and the request times out at 20s.
 //
-// Where it may point depends on who owns it. Watching a machine on the LAN is
-// a legitimate thing for an administrator's monitor to do; for anybody else a
-// poll is the server fetching a URL of their choosing on a timer, so it is
-// public addresses only, checked at the connection.
+// Where it may point depends on how it was saved. Watching a machine on the
+// LAN is a legitimate thing for an administrator's monitor to do; for anybody
+// else a poll is the server fetching a URL of their choosing on a timer, so it
+// is public addresses only, checked at the connection. An administrator's
+// counts only when a save proved them one (GrantsInternalReach in sharing.go): their name
+// alone, from an address off admin_allowed_ips, is anybody's.
 func fetchAndExtract(ctx context.Context, m EventMonitor) (string, error) {
-	return fetchExtractURLFor(ctx, m.URL, m.JSONPath, m.Regex, monitorMayReachInternal(m.Owner))
+	return fetchExtractURLFor(ctx, m.URL, m.JSONPath, m.Regex, monitorMayReachInternal(m))
 }
 
-// monitorMayReachInternal decides whether a monitor's owner may poll internal
-// addresses. A var so a test polling a loopback test server can stand in.
-var monitorMayReachInternal = UserIsAdmin
+// monitorMayReachInternal decides whether a monitor may poll internal
+// addresses: its stored mark, and its owner still an administrator. A var so
+// a test polling a loopback test server can stand in.
+var monitorMayReachInternal = func(m EventMonitor) bool {
+	return m.InternalReach && UserIsAdmin(m.Owner)
+}
 
 // fetchExtractURL GETs url and pulls out the value to compare, via jsonPath,
 // then regex, else the whole (trimmed) body. Body is capped at 1 MiB and the

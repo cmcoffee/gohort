@@ -185,7 +185,7 @@ func TestAnAppReachesItsOwnersOwnMCPServerByTheirLend(t *testing.T) {
 	AuthSetUser(db, "owner", "pw", true)
 	srv := httptest.NewServer(http.HandlerFunc(ownMCPHandler))
 	t.Cleanup(srv.Close)
-	if err := mcppersonal.Save(mcppersonal.Server{Owner: "owner", Name: "tracker", URL: srv.URL}, "", false); err != nil {
+	if err := mcppersonal.Save(mcppersonal.Server{Owner: "owner", Name: "tracker", URL: srv.URL}.WithProvedSave(true), "", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := mcppersonal.Check(context.Background(), "owner", "tracker"); err != nil {

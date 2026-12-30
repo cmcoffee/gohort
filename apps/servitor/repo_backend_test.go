@@ -15,6 +15,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/bundle"
+	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -697,6 +698,69 @@ func TestANonAdminCloneRunsConfined(t *testing.T) {
 	for _, want := range []string{"http.followRedirects=false", "credential.helper=", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"} {
 		if !strings.Contains(string(ran), want) {
 			t.Errorf("the clone ran without %q:\n%s", want, ran)
+		}
+	}
+}
+
+// A clone gets an administrator's reach (ssh:// remotes, hosts on this
+// network, git unconfined) only on a repo a proved administrator saved: the
+// owner's name alone, from an address off admin_allowed_ips, is anybody's at
+// the save and at the clone, and an unproved edit keeps the mark only while
+// the remote and branch stay (0.9.1350).
+func TestARepoCloneTakesAnAdministratorsReachOnlyFromAProvedSave(t *testing.T) {
+	t.Cleanup(repoIngests.Wait)
+	withRepoUsers(t)
+	app := &Servitor{}
+	app.DB = &DBase{Store: kvlite.MemStore()}
+	prev := netgate.LoadAdminAllowedIPsFunc
+	t.Cleanup(func() { netgate.LoadAdminAllowedIPsFunc = prev })
+	// The test's requests come from 192.0.2.1, off this list.
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+	w := httptest.NewRecorder()
+	routed(app)(w, reqAs(t, http.MethodPost, "/api/appliances", "root-admin", `{"type":"repo","repo_url":"ssh://git@nas.invalid/x.git","RepoAdminReach":true}`))
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("an unproved administrator saved an ssh:// repo on this network: %d %s", w.Code, w.Body.String())
+	}
+
+	// The clone reads the mark: an administrator's repo saved before it is
+	// refused before git runs. The host never resolves (.invalid), so even
+	// a broken check reaches nothing.
+	unmarked := Appliance{ID: "r", Name: "inside", Type: "repo", RepoURL: "ssh://git@nas.invalid/x.git", Owner: "root-admin"}
+	if cloneHasAdminReach(unmarked, "root-admin") {
+		t.Error("an administrator's unmarked repo clones with an administrator's reach")
+	}
+	if dir, ok := app.cloneRepoToTmp(context.Background(), "root-admin", unmarked); ok {
+		os.RemoveAll(dir)
+		t.Error("an administrator's unmarked repo was cloned over ssh")
+	}
+	unmarked.RepoAdminReach = true
+	if !cloneHasAdminReach(unmarked, "root-admin") || cloneHasAdminReach(unmarked, "alice") {
+		t.Error("the mark gives the clone an administrator's reach only while its owner is one")
+	}
+
+	repo := Appliance{Type: "repo", RepoURL: "ssh://git@nas.invalid/x.git", RepoBranch: "main"}
+	if repoReachOnSave(repo, Appliance{}, false, "root-admin", false) {
+		t.Error("an unproved save granted the mark")
+	}
+	if repoReachOnSave(repo, Appliance{}, false, "alice", true) {
+		t.Error("a proved save granted the mark on a non-administrator's repo")
+	}
+	if !repoReachOnSave(repo, Appliance{}, false, "root-admin", true) {
+		t.Fatal("a proved administrator's save did not grant the mark")
+	}
+	marked := repo
+	marked.RepoAdminReach = true
+	renamed := repo
+	renamed.Name = "renamed"
+	if !repoReachOnSave(renamed, marked, true, "root-admin", false) {
+		t.Error("an unproved edit that leaves the remote alone lost the mark")
+	}
+	for _, moved := range []Appliance{
+		{Type: "repo", RepoURL: "ssh://git@other.invalid/x.git", RepoBranch: "main"},
+		{Type: "repo", RepoURL: "ssh://git@nas.invalid/x.git", RepoBranch: "other"},
+	} {
+		if repoReachOnSave(moved, marked, true, "root-admin", false) {
+			t.Errorf("an unproved edit to %s@%s kept the mark", moved.RepoURL, moved.RepoBranch)
 		}
 	}
 }

@@ -251,8 +251,11 @@ func (T *Servitor) cloneRepoToTmp(ctx context.Context, user string, rec Applianc
 	// Checked again here, not only when the record was saved: a record from
 	// before the check, an import, or a store edited some other way reaches
 	// this line too, and this is the line that runs git on the server.
-	admin := UserIsAdmin(user)
+	admin := cloneHasAdminReach(rec, user)
 	if err := validateRepoSource(rec.RepoURL, rec.RepoBranch, admin); err != nil {
+		if UserIsAdmin(user) && !rec.RepoAdminReach {
+			err = fmt.Errorf("%v: %s", err, InternalReachResaveHint)
+		}
 		Log("[servitor.repo] refusing to clone %s: %v", rec.Name, err)
 		os.RemoveAll(dir)
 		return "", false
@@ -437,6 +440,29 @@ func repoLocalRoot(p string, ownerIsAdmin bool) (string, error) {
 		}
 	}
 	return root, nil
+}
+
+// cloneHasAdminReach says whether rec's clone, for user, takes an
+// administrator's reach: only on a repo a proved save marked
+// (repoReachOnSave), its owner still an administrator. The owner's name
+// alone is anybody's.
+func cloneHasAdminReach(rec Appliance, user string) bool {
+	return rec.RepoAdminReach && UserIsAdmin(user)
+}
+
+// repoReachOnSave decides RepoAdminReach for a save: set by a save that
+// proved an administrator, on an administrator's repo; an unproved save
+// keeps a stored mark only while the remote and branch stay as they were.
+func repoReachOnSave(req, prev Appliance, hadPrev bool, owner string, proved bool) bool {
+	if req.Type != "repo" || req.PeerName != "" || !UserIsAdmin(owner) {
+		return false
+	}
+	if proved {
+		return true
+	}
+	return hadPrev && prev.RepoAdminReach && prev.Type == "repo" &&
+		strings.TrimSpace(prev.RepoURL) == strings.TrimSpace(req.RepoURL) &&
+		strings.TrimSpace(prev.RepoBranch) == strings.TrimSpace(req.RepoBranch)
 }
 
 // localRepoAdminOnly is the refusal for a save of a local-folder repo by

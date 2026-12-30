@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -191,5 +192,41 @@ func TestOnlyTheOwnerMarksASystemIsolated(t *testing.T) {
 	json.Unmarshal(w.Body.Bytes(), &got)
 	if !got.Isolated || got.IsolatedAvailable {
 		t.Errorf("the form was not told the switch no longer has effect: %+v", got)
+	}
+}
+
+// Under Administrators only, an administrator turns isolated on only from a
+// save that proved them one: from an address off admin_allowed_ips their
+// name alone is refused like anybody's. Under Everyone no proof is asked
+// (0.9.1350).
+func TestAnAdministratorMarksIsolatedOnlyFromAProvedSave(t *testing.T) {
+	isolatedUsers(t)
+	isolatedSetting(t, isolatedAdmins)
+	app := &Servitor{}
+	app.DB = &DBase{Store: kvlite.MemStore()}
+	UserDB(app.DB, "root").Set(applianceTable, "r1", Appliance{ID: "r1", Name: "bench", Type: "ssh", Host: "bench.example.test", User: "root", Owner: "root"})
+	post := func(body string) (int, string) {
+		w := httptest.NewRecorder()
+		routed(app)(w, reqAs(t, http.MethodPost, "/api/appliances", "root", body))
+		return w.Code, w.Body.String()
+	}
+	prev := netgate.LoadAdminAllowedIPsFunc
+	t.Cleanup(func() { netgate.LoadAdminAllowedIPsFunc = prev })
+	// The test's requests come from 192.0.2.1.
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+	mark := `{"id":"r1","type":"ssh","name":"bench","host":"bench.example.test","isolated":true}`
+	if code, body := post(mark); code != http.StatusBadRequest {
+		t.Errorf("an unproved administrator marked their system isolated: %d %s", code, body)
+	}
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "192.0.2.0/24" }
+	if code, body := post(mark); code != http.StatusOK {
+		t.Errorf("a proved administrator could not mark their system isolated: %d %s", code, body)
+	}
+	if isolatedMayBeMarked("alice", true) || !isolatedMayBeMarked("root", true) || isolatedMayBeMarked("root", false) {
+		t.Error("under Administrators only, the mark takes a proved administrator")
+	}
+	isolatedSetting(t, isolatedEveryone)
+	if !isolatedMayBeMarked("alice", false) {
+		t.Error("under Everyone, anybody marks their own system without proof")
 	}
 }

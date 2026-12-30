@@ -91,6 +91,29 @@ type Server struct {
 	CheckedAt time.Time    `json:"checked_at,omitempty"`
 	CheckErr  string       `json:"check_err,omitempty"`
 	Created   time.Time    `json:"created"`
+	// InternalReach lets an administrator's server be on this network. Save
+	// works it out (GrantsInternalReach in core/sharing.go), never the
+	// caller: granted by a save that proved its administrator owner, kept
+	// while the URL's origin stays. Not in JSON, so no body sets it.
+	InternalReach bool `json:"-"`
+	// provedSave is this save having proved an administrator
+	// (WithProvedSave). Unexported: never stored.
+	provedSave bool
+}
+
+// WithProvedSave marks s's save as one that proved an administrator (a
+// request from an address on admin_allowed_ips), which lets its
+// administrator owner's server be on this network.
+func (s Server) WithProvedSave(proved bool) Server {
+	s.provedSave = proved
+	return s
+}
+
+// mayReachInternal says whether s may be on this network: its stored mark,
+// and its owner still an administrator. Their name alone, saved from an
+// address off admin_allowed_ips, is anybody's.
+func mayReachInternal(s Server) bool {
+	return s.InternalReach && UserIsAdmin(s.Owner)
 }
 
 // SignIn says how s signs in, for a list.
@@ -218,7 +241,11 @@ func Save(s Server, token string, hold bool) error {
 	if !nameRE.MatchString(s.Name) {
 		return fmt.Errorf("name must be 1 to 40 lowercase letters, digits, dashes or underscores")
 	}
-	if err := checkURL(s.Owner, s.URL); err != nil {
+	s.InternalReach = GrantsInternalReach(s.Owner, s.provedSave)
+	if prev, ok := Load(s.Owner, s.Name); ok && !s.InternalReach {
+		s.InternalReach = KeepsInternalReach(prev.InternalReach, prev.URL, s.URL)
+	}
+	if err := checkURL(s); err != nil {
 		return err
 	}
 	s.Credential = strings.TrimSpace(s.Credential)
@@ -280,18 +307,22 @@ func Save(s Server, token string, hold bool) error {
 	return nil
 }
 
-// checkURL refuses an address a personal server may not use.
-func checkURL(owner, raw string) error {
+// checkURL refuses an address s may not use.
+func checkURL(s Server) error {
+	raw := s.URL
 	if !strings.HasPrefix(raw, "https://") && !strings.HasPrefix(raw, "http://") {
 		return fmt.Errorf("url must be http(s)")
 	}
-	if UserIsAdmin(owner) {
+	if mayReachInternal(s) {
 		return nil
 	}
 	if !strings.HasPrefix(raw, "https://") {
 		return fmt.Errorf("url must be https: a personal server's traffic carries its token")
 	}
 	if err := RefuseNonPublicHost(raw); err != nil {
+		if UserIsAdmin(s.Owner) {
+			return fmt.Errorf("this MCP server can reach public addresses only (%v): %s", err, InternalReachResaveHint)
+		}
 		return fmt.Errorf("a personal MCP server can reach public addresses only (%v): an administrator adds servers on this network", err)
 	}
 	return nil
@@ -397,12 +428,12 @@ func dropClient(owner, name string) {
 	}
 }
 
-// httpClient is the client a server's owner may use: an administrator's can
-// reach any address, anyone else's only public ones, checked on the address
-// actually dialled. No header deadline: a slow tool's answer comes when it
-// comes, and the call's context bounds it.
-func httpClient(owner string) *http.Client {
-	if UserIsAdmin(owner) {
+// httpClient is the client a server may use: a marked administrator's
+// (mayReachInternal) can reach any address, anyone else's only public ones,
+// checked on the address actually dialled. No header deadline: a slow tool's
+// answer comes when it comes, and the call's context bounds it.
+func httpClient(s Server) *http.Client {
+	if mayReachInternal(s) {
 		return &http.Client{}
 	}
 	c := sourcehooks.NewPublicHTTPClient()
@@ -414,7 +445,7 @@ func httpClient(owner string) *http.Client {
 
 // connect opens and initializes a connection to s.
 func connect(ctx context.Context, s Server) (*mcpclient.Client, error) {
-	if err := checkURL(s.Owner, s.URL); err != nil {
+	if err := checkURL(s); err != nil {
 		return nil, err
 	}
 	var auth mcpclient.Authorizer
@@ -440,7 +471,7 @@ func connect(ctx context.Context, s Server) (*mcpclient.Client, error) {
 			return nil
 		}
 	}
-	c := mcpclient.New(mcpclient.NewHTTPTransport(s.URL, mcpclient.HTTPOptions{Auth: auth, Client: httpClient(s.Owner)}))
+	c := mcpclient.New(mcpclient.NewHTTPTransport(s.URL, mcpclient.HTTPOptions{Auth: auth, Client: httpClient(s)}))
 	hctx, cancel := context.WithTimeout(ctx, TuneDuration("tune_mcp_handshake_timeout"))
 	defer cancel()
 	// A slow connect says so, naming the server: the sign-in (a token refresh,
@@ -583,7 +614,7 @@ func StartConnect(owner, name, redirectURI string) (string, error) {
 	if s.Auth != AuthOAuth {
 		return "", fmt.Errorf("%s does not sign in with OAuth", name)
 	}
-	if err := checkURL(owner, s.URL); err != nil {
+	if err := checkURL(s); err != nil {
 		return "", err
 	}
 	var secret string
@@ -593,7 +624,7 @@ func StartConnect(owner, name, redirectURI string) (string, error) {
 	return MCP().StartOAuthFor(MCPOAuthStart{
 		User: owner, Server: oauthKey(owner, name), URL: s.URL, RedirectURI: redirectURI,
 		ClientID: s.OAuthClientID, ClientSecret: secret, Scopes: s.OAuthScopes,
-		PublicOnly: !UserIsAdmin(owner),
+		PublicOnly: !mayReachInternal(s),
 	})
 }
 

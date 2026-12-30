@@ -365,7 +365,7 @@ func TestTheOwnerLendsTheirOwnMCPServerOrKeepsIt(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
 	}))
 	t.Cleanup(srv.Close)
-	if err := mcppersonal.Save(mcppersonal.Server{Owner: "alice", Name: "tracker", URL: srv.URL}, "", false); err != nil {
+	if err := mcppersonal.Save(mcppersonal.Server{Owner: "alice", Name: "tracker", URL: srv.URL}.WithProvedSave(true), "", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := mcppersonal.Check(context.Background(), "alice", "tracker"); err != nil {

@@ -396,7 +396,9 @@ func (T *Extensions) handleCredentialSave(c *jsonapi.Call, body credentialSave) 
 	// pending draft (disabled, no real secret) and the user is now providing
 	// one, flip it live so saving the secret is all it takes.
 	_, wasEnabled, hadSecret := Secure().CredentialStatusOwned(user, cred.Name)
-	if err := Secure().Save(cred, secret); err != nil {
+	// It reaches this network only when the request proved an administrator
+	// (an address on admin_allowed_ips): GrantsInternalReach in core/sharing.go.
+	if err := Secure().Save(cred.WithProvedSave(RequestIsAdmin(c.R)), secret); err != nil {
 		return nil, jsonapi.BadRequest(err.Error())
 	}
 	if hold {

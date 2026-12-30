@@ -42,6 +42,13 @@ type Appliance struct {
 	// name alone decided it, so an admin signed in from anywhere could save
 	// a system at 127.0.0.1 as root and get the operator's shell.
 	ServerKey bool `json:"-"`
+	// RepoAdminReach lets a repo's clone use an administrator's reach: ssh://
+	// and git@ remotes, hosts on this network, and git run unconfined. Only
+	// a save that proved an administrator sets it, on an administrator's
+	// repo, and an unproved save keeps it only while the remote and branch
+	// stay (repoReachOnSave). Never read from a request body or an import.
+	// Until 0.9.1350 the owner's name alone decided it.
+	RepoAdminReach bool `json:"-"`
 	// SudoPassword is what sudo asks for on this system, and RootPassword
 	// root's own, for su where there is no sudo (elevate.go). Write-only
 	// like Password: servitor gives them to a command that runs as root,

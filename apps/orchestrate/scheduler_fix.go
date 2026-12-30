@@ -612,8 +612,8 @@ func (T *OrchestrateApp) handleScheduleAssist(w http.ResponseWriter, r *http.Req
 			}
 			return scheduleAssistAbout(user, rec, agentCatalogPreview(user, rec), T.PreflightAutonomous(user, rec.ID), runnableMachinesFor(udb, user), time.Now()), nil
 		},
-		Tools: func(*http.Request) []AgentToolDef {
-			return []AgentToolDef{scheduleAssistCheckTool(user), scheduleAssistTestMonitorTool(user, agentID)}
+		Tools: func(r *http.Request) []AgentToolDef {
+			return []AgentToolDef{scheduleAssistCheckTool(user), scheduleAssistTestMonitorTool(user, agentID, RequestIsAdmin(r))}
 		},
 		Parse: func(req assist.Request, raw string) assist.Reply {
 			return scheduleAssistParse(user, req, raw, scheduleAssistWords, func(fields map[string]any) []string {
@@ -1125,8 +1125,9 @@ func vetProposedMonitor(fields map[string]any) []string {
 // assistant to see what it would see: the value a URL reads now and whether it
 // would fire, or what a tool returns now. Nothing is saved or armed. A tool
 // that makes changes is refused, as a monitor refuses it, and a credential is
-// only read through, never posted to.
-func scheduleAssistTestMonitorTool(user, agentID string) AgentToolDef {
+// only read through, never posted to. proved is the asking request having
+// proved an administrator: the reach the monitor would get.
+func scheduleAssistTestMonitorTool(user, agentID string, proved bool) AgentToolDef {
 	return AgentToolDef{
 		Tool: Tool{
 			Name:        "test_monitor",
@@ -1147,21 +1148,21 @@ func scheduleAssistTestMonitorTool(user, agentID string) AgentToolDef {
 			Caps:     []Capability{CapRead, CapNetwork},
 		},
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
-			return scheduleAssistTestMonitor(ctx, user, agentID, args)
+			return scheduleAssistTestMonitor(ctx, user, agentID, proved, args)
 		},
 	}
 }
 
 // scheduleAssistTestMonitor is test_monitor's work, apart from the tool so a
 // test can call it.
-func scheduleAssistTestMonitor(ctx context.Context, user, agentID string, args map[string]any) (string, error) {
+func scheduleAssistTestMonitor(ctx context.Context, user, agentID string, proved bool, args map[string]any) (string, error) {
 	arg := func(k string) string { return strings.TrimSpace(oArgStr(args, k)) }
 	switch w := strings.ToLower(arg("watch")); w {
 	case EventKindHTTP:
 		if arg("url") == "" {
 			return "", fmt.Errorf("url is required")
 		}
-		val, fires, err := ProbeMonitorValue(ctx, user, arg("url"), arg("json_path"), arg("regex"), arg("compare_op"), arg("threshold"))
+		val, fires, err := ProbeMonitorValue(ctx, user, proved, arg("url"), arg("json_path"), arg("regex"), arg("compare_op"), arg("threshold"))
 		if err != nil {
 			return "", fmt.Errorf("the check failed: %v", err)
 		}

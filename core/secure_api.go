@@ -110,6 +110,14 @@ type SecureCredential struct {
 	// publicOnly marks a credential synthesized for one call that must keep
 	// to public addresses (the legacy no_auth path). Unexported: never stored.
 	publicOnly bool
+	// InternalReach lets a personal credential reach internal addresses. Save
+	// works it out (GrantsInternalReach in core/sharing.go), never the caller: granted by a
+	// save that proved its administrator owner, kept while its addresses
+	// stay. Not in JSON, so no body or import sets it.
+	InternalReach bool `json:"-"`
+	// provedSave is this save having proved an administrator
+	// (WithProvedSave). Unexported: never stored.
+	provedSave bool
 	// connection names the connection a credential was made from for one
 	// call (ConnectionSignIn.Credential): its secret is the connection's, kept in
 	// its own space, so there is no stored record to ask who may use it.
@@ -750,7 +758,12 @@ func (s *SecureAPI) checkConfig(c *SecureCredential, secret string) error {
 // CheckConfig says whether c would save as an edit that keeps its stored
 // secret, without saving it: what a proposed change is checked against
 // before anyone is asked to approve it.
-func (s *SecureAPI) CheckConfig(c SecureCredential) error { return s.checkConfig(&c, "") }
+func (s *SecureAPI) CheckConfig(c SecureCredential) error {
+	if s.ready() {
+		s.reachOnSave(&c)
+	}
+	return s.checkConfig(&c, "")
+}
 
 // Save upserts a credential record and (re)stores its secret value
 // encrypted. Validates inputs.
@@ -770,6 +783,7 @@ func (s *SecureAPI) Save(c SecureCredential, secret string) error {
 		// New names only: a record saved before the rule keeps being editable.
 		return fmt.Errorf("a credential name cannot contain \"__\" (it is how the store names a credential's secret)")
 	}
+	s.reachOnSave(&c)
 	if err := s.checkConfig(&c, secret); err != nil {
 		return err
 	}
@@ -2918,11 +2932,69 @@ func IsWriteMethod(method string) bool {
 // any signed-in user could point one at an internal service and have the
 // server make the request for them; and neither may the synthesized no_auth
 // credential old api tools use, which has the reach of a plain fetch.
+//
+// An administrator's counts only when a save proved them one (InternalReach,
+// GrantsInternalReach in core/sharing.go): their name alone, from an address off
+// admin_allowed_ips, is anybody's.
 func (s *SecureAPI) reachesInternal(c SecureCredential) bool {
 	if c.publicOnly {
 		return false
 	}
-	return c.Owner == "" || UserIsAdmin(c.Owner)
+	return c.Owner == "" || (c.InternalReach && UserIsAdmin(c.Owner))
+}
+
+// WithProvedSave marks c's save as one that proved an administrator (a
+// request from an address on admin_allowed_ips, or a turn that carried that
+// proof), which grants its administrator owner's credential internal reach.
+func (c SecureCredential) WithProvedSave(proved bool) SecureCredential {
+	c.provedSave = proved
+	return c
+}
+
+// reachOnSave sets the internal-reach mark a save stores: granted by a
+// proved administrator's save, kept from the stored record while its
+// addresses stay where they were, otherwise off. A deployment credential
+// (no owner) has no mark to keep: it reaches by being the deployment's.
+func (s *SecureAPI) reachOnSave(c *SecureCredential) {
+	if GrantsInternalReach(c.Owner, c.provedSave) {
+		c.InternalReach = true
+		return
+	}
+	var prev SecureCredential
+	c.InternalReach = c.Owner != "" && s.db.Get(secureAPITable, credStoreKey(c.Owner, c.Name), &prev) &&
+		prev.InternalReach && sameCredentialReach(prev, *c)
+}
+
+// sameCredentialReach reports two versions of a credential that send to the
+// same places: the base address on the same scheme and host, and the same
+// pattern and further servers.
+func sameCredentialReach(a, b SecureCredential) bool {
+	norm := func(v string) string { return strings.ToLower(strings.TrimSpace(v)) }
+	if norm(a.BaseURL) != norm(b.BaseURL) && !SameReachOrigin(a.BaseURL, b.BaseURL) {
+		return false
+	}
+	if norm(a.AllowedURLPattern) != norm(b.AllowedURLPattern) {
+		return false
+	}
+	set := func(list []string) map[string]bool {
+		out := map[string]bool{}
+		for _, v := range list {
+			if v = norm(v); v != "" {
+				out[v] = true
+			}
+		}
+		return out
+	}
+	as, bs := set(a.AlsoCovers), set(b.AlsoCovers)
+	if len(as) != len(bs) {
+		return false
+	}
+	for v := range as {
+		if !bs[v] {
+			return false
+		}
+	}
+	return true
 }
 
 // internalReachRefusal refuses saving a personal credential that names an
@@ -2942,6 +3014,9 @@ func (s *SecureAPI) internalReachRefusal(c SecureCredential) error {
 			u = "https://" + u[strings.Index(u, "://")+3:]
 		}
 		if err := RefuseNonPublicHost(strings.ReplaceAll(u, "*", "x")); err != nil {
+			if UserIsAdmin(c.Owner) {
+				return fmt.Errorf("this credential reaches public addresses only (%v): %s", err, InternalReachResaveHint)
+			}
 			return fmt.Errorf("a personal credential can reach public addresses only (%v): an administrator sets up credentials for internal services", err)
 		}
 	}
@@ -3714,7 +3789,13 @@ func (ac *apiCall) client() bool {
 		// name that resolves inward, a DNS answer that changes, a redirect),
 		// not only on the URL as written.
 		if err := RefuseNonPublicHost(ac.rawURL); err != nil {
-			return ac.exit("", fmt.Errorf("%w: credential %q may reach public addresses only", err, c.Name))
+			why := fmt.Errorf("%w: credential %q may reach public addresses only", err, c.Name)
+			if c.Owner != "" && UserIsAdmin(c.Owner) {
+				// An administrator's saved before the mark, or moved
+				// without the proof: say how to get it back.
+				why = fmt.Errorf("%w: %s", why, InternalReachResaveHint)
+			}
+			return ac.exit("", why)
 		}
 		ac.httpClient.Transport = NewPublicHTTPClient().Transport
 	}

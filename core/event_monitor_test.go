@@ -1201,7 +1201,7 @@ func TestAPacedCheckCannotOutrunTheCadence(t *testing.T) {
 func allowLoopbackPolls(t *testing.T) {
 	t.Helper()
 	prev := monitorMayReachInternal
-	monitorMayReachInternal = func(string) bool { return true }
+	monitorMayReachInternal = func(EventMonitor) bool { return true }
 	t.Cleanup(func() { monitorMayReachInternal = prev })
 }
 
