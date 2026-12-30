@@ -2,6 +2,7 @@ package browser
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -9,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 )
 
 // The browser's proxy refuses an address that is not public, for plain http
@@ -94,5 +97,33 @@ func TestAPageCheckReachesOnlyItsOwnPage(t *testing.T) {
 		if strings.Contains(string(body), "something else") {
 			t.Fatal("another loopback port was reached through the page check's guard")
 		}
+	}
+}
+
+// The network guard, for a page that may reach this network, lets in a
+// server here and refuses a cloud metadata address where it is dialled. And
+// a page is refused before any browser starts: metadata for anybody, a host
+// on this network for a request that was not marked to reach it.
+func TestTheNetworkGuardRefusesOnlyMetadata(t *testing.T) {
+	inside := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "internal page") }))
+	defer inside.Close()
+	g := &dialGuard{allowed: notMetadata}
+	c, err := g.dial(context.Background(), "tcp", strings.TrimPrefix(inside.URL, "http://"))
+	if err != nil {
+		t.Fatalf("the network guard refused a server on this network: %v", err)
+	}
+	c.Close()
+	// Refused by the guard's own check, before any packet: an error that
+	// is not the guard's would be a dial that was made.
+	if _, err := g.dial(context.Background(), "tcp", "169.254.169.254:80"); err == nil || !strings.Contains(err.Error(), "refusing to connect") {
+		t.Errorf("the network guard dialled the metadata address: %v", err)
+	}
+
+	marked := sourcehooks.WithNetworkReach(context.Background())
+	if _, _, err := FetchPageCtx(marked, "http://169.254.169.254/latest/", 100); err == nil || !strings.Contains(err.Error(), "metadata") {
+		t.Errorf("a marked page at the metadata address: %v", err)
+	}
+	if _, _, err := FetchPageCtx(context.Background(), "http://10.0.0.5/", 100); err == nil || !strings.Contains(err.Error(), "non-public") {
+		t.Errorf("an unmarked page on this network: %v", err)
 	}
 }

@@ -128,9 +128,10 @@ func TestThePlanIsSavedAsEdited(t *testing.T) {
 // charge): the search terms run, what they find is fetched, and the run
 // reports how it ended. No agent runs.
 func TestRunNowCarriesOutThePlan(t *testing.T) {
-	// Loopback: refused before any connection, so nothing leaves the test.
+	// The metadata address: refused before any connection, so nothing
+	// leaves the test.
 	df := planFixture(t, map[string]string{
-		"edited search": "1. A page\n   http://127.0.0.1:9/a\n   line\n\n2. Another\n   http://127.0.0.1:9/b\n   line\n",
+		"edited search": "1. A page\n   http://169.254.169.254/a\n   line\n\n2. Another\n   http://169.254.169.254/b\n   line\n",
 	})
 	for i, curator := range []string{"", collectionAutoCurator, df.agent.ID} {
 		id := "col-r" + string(rune('0'+i))

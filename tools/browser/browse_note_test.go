@@ -1,18 +1,19 @@
 package browser
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
 )
 
-// stubBrowser swaps the routed fetch for a canned body and restores it after.
+// stubBrowser swaps the local renderer for a canned body and restores it
+// after.
 func stubBrowser(t *testing.T, body string) {
 	t.Helper()
-	prev := BrowserFetchFunc
-	BrowserFetchFunc = func(string, int) (string, error) { return body, nil }
-	t.Cleanup(func() { BrowserFetchFunc = prev })
+	RegisterBrowserFetchCtx(func(context.Context, string, int) (string, error) { return body, nil })
+	t.Cleanup(func() { RegisterBrowserFetchCtx(FetchCtx) })
 }
 
 // End-to-end through the tool: the two signals have to reach the string the

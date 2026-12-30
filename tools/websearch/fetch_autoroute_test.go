@@ -43,10 +43,12 @@ func TestFetchURLAutoRoutesInternalHostBeforeSSRF(t *testing.T) {
 		t.Fatalf("expected the credential-denied error (proves auto-route ran first); got: %v", err)
 	}
 
-	// Control: an UNCOVERED internal host is still refused — SSRF guard intact.
-	_, err2 := tool.runImpl(map[string]any{"url": "http://other.internal:9000/x"}, sess)
+	// Control: on a turn for a person outside gohort, an UNCOVERED internal
+	// host is refused before anything is sent.
+	outsider := &ToolSession{Username: "outside:key1:pat"}
+	_, err2 := tool.runImpl(map[string]any{"url": "http://other.internal:9000/x"}, outsider)
 	if err2 == nil || !strings.Contains(err2.Error(), "refusing to fetch non-public host") {
-		t.Fatalf("an uncovered internal host must still be refused; got: %v", err2)
+		t.Fatalf("an uncovered internal host must be refused for an outsider; got: %v", err2)
 	}
 }
 
@@ -140,13 +142,21 @@ func TestFetchURLSendsAListedReadThroughAKeyThatAsksBeforeWrites(t *testing.T) {
 	}
 }
 
-// fetch_url refuses every reserved range by its literal address, not only the
-// common private ones: a carrier-grade NAT address (100.64.0.0/10) and a
-// .localhost name walked past a copy of the list.
+// On a turn for a person outside gohort, fetch_url refuses every reserved
+// range by its literal address, not only the common private ones: a
+// carrier-grade NAT address (100.64.0.0/10) and a .localhost name walked past
+// a copy of the list. A metadata address is refused for anybody. Every case
+// is refused before anything is sent.
 func TestFetchURLRefusesEveryReservedHost(t *testing.T) {
 	tool := &FetchURLTool{}
+	outsider := &ToolSession{Username: "outside:key1:pat"}
 	for _, u := range []string{"http://100.64.0.1/", "http://100.127.255.254/x", "http://app.localhost/", "http://198.18.0.1/", "http://127.0.0.1:8080/"} {
-		if _, err := tool.runImpl(map[string]any{"url": u}, &ToolSession{Username: "alice"}); err == nil || !strings.Contains(err.Error(), "non-public host") {
+		if _, err := tool.runImpl(map[string]any{"url": u}, outsider); err == nil || !strings.Contains(err.Error(), "non-public host") {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	for _, u := range []string{"http://169.254.169.254/latest/", "http://[fd00:ec2::254]/", "http://100.100.100.200/"} {
+		if _, err := tool.runImpl(map[string]any{"url": u}, &ToolSession{Username: "alice"}); err == nil || !strings.Contains(err.Error(), "metadata") {
 			t.Errorf("%s: %v", u, err)
 		}
 	}

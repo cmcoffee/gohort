@@ -428,3 +428,23 @@ func TestASecuredDeploymentKeyIsLentToTheAppsBoundTool(t *testing.T) {
 		t.Errorf("a tool not bound to the secured key: %v", err)
 	}
 }
+
+// An api tool with no credential reaches this network for gohort's own
+// people (a marked context, ToolSession.FetchContext), never a cloud metadata
+// address, and keeps to public addresses on a turn for a person outside
+// gohort (unmarked). The refusals come before anything is sent.
+func TestAnUncredentialedCallReachesThisNetwork(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"ok":true}`)) }))
+	defer srv.Close()
+	here := (&ToolSession{Username: "alice"}).FetchContext()
+	if out, err := dispatchPublicAPICall(here, srv.URL+"/x", "GET", "", "", nil, 5); err != nil || !strings.Contains(out, "ok") {
+		t.Errorf("a call on this network: %q %v", out, err)
+	}
+	if _, err := dispatchPublicAPICall(here, "http://169.254.169.254/latest/", "GET", "", "", nil, 5); err == nil || !strings.Contains(err.Error(), "metadata") {
+		t.Errorf("a call to the metadata address: %v", err)
+	}
+	outside := (&ToolSession{Username: "outside:key1:pat"}).FetchContext()
+	if _, err := dispatchPublicAPICall(outside, srv.URL+"/x", "GET", "", "", nil, 5); err == nil || !strings.Contains(err.Error(), "non-public") {
+		t.Errorf("an outsider's call on this network: %v", err)
+	}
+}

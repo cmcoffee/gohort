@@ -229,3 +229,41 @@ func TestBrowseRoutesToAConnector(t *testing.T) {
 		t.Errorf("back to local: %q", out)
 	}
 }
+
+// A person's page may be on this network, rendered here: never at a cloud
+// metadata address, never for a turn of a person outside gohort or unmarked
+// work (a peer's), and never sent to a peer renderer, which could not reach
+// it and is not told its address.
+func TestBrowseForReachesThisNetworkRenderedHere(t *testing.T) {
+	peerImageDB(t)
+	prevCfg := LoadBrowseConfig()
+	t.Cleanup(func() { SetBrowseConfig(prevCfg) })
+	local := 0
+	RegisterBrowserFetch(func(string, int) (string, error) { local++; return "rendered", nil })
+	RootDB.Set(remotePeersTable, "gpu-box", RemotePeer{
+		Name: "gpu-box", BaseURL: "https://gpu.invalid", Key: "k", Caps: []string{PeerCapBrowse},
+	})
+
+	here := (&ToolSession{Username: "alice"}).FetchContext()
+	if out, err := BrowseFor(here, "http://10.0.0.5/", 100); err != nil || out != "rendered" {
+		t.Errorf("a person's page on this network: %q %v", out, err)
+	}
+	if _, err := BrowseFor(here, "http://169.254.169.254/", 100); err == nil || !strings.Contains(err.Error(), "metadata") {
+		t.Errorf("the metadata address: %v", err)
+	}
+	for name, ctx := range map[string]context.Context{
+		"unmarked":    context.Background(),
+		"an outsider": (&ToolSession{Username: "outside:key1:pat"}).FetchContext(),
+	} {
+		if _, err := BrowseFor(ctx, "http://10.0.0.5/", 100); err == nil {
+			t.Errorf("%s rendered a page on this network", name)
+		}
+	}
+	SetBrowseConfig(BrowseConfig{Source: PeerProviderValue("gpu-box")})
+	if _, err := BrowseFor(here, "http://10.0.0.5/", 100); err == nil || !strings.Contains(err.Error(), "sent elsewhere") {
+		t.Errorf("a page on this network with a peer renderer: %v", err)
+	}
+	if local != 1 {
+		t.Errorf("the local renderer ran %d times, want 1", local)
+	}
+}

@@ -5,6 +5,7 @@ package websearch
 // the evictor, the only reader of the quota, took 0 to mean nothing to enforce.
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -38,7 +39,7 @@ func TestFetchCacheQuotaZeroWritesNothing(t *testing.T) {
 	if _, _, _, err := writeCacheString("https://example.com/b", off, "full text", "text/html"); !errors.Is(err, errFetchCacheOff) {
 		t.Errorf("a cache write with the cache off: %v", err)
 	}
-	if _, _, _, err := fetchAndCache("https://example.com/c", off, "application/pdf"); !errors.Is(err, errFetchCacheOff) {
+	if _, _, _, err := fetchAndCache(context.Background(), "https://example.com/c", off, "application/pdf"); !errors.Is(err, errFetchCacheOff) {
 		t.Errorf("a binary auto-cache with the cache off: %v", err)
 	}
 	if entries, _ := os.ReadDir(filepath.Join(off, ".fetch_cache")); len(entries) != 0 {

@@ -25,6 +25,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/apijob"
 	"github.com/cmcoffee/gohort/core/safefile"
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 	"github.com/cmcoffee/gohort/tools/workspace"
 )
 
@@ -110,7 +111,7 @@ func jobRequest(sess *ToolSession, tt *TempTool, method, u, saveTo string) (stri
 		if refusal := sess.OutboundWriteRefusal(method, u, true); refusal != "" {
 			return "", fmt.Errorf("%s", refusal)
 		}
-		return dispatchPublicAPICall(sess.Context(), u, method, "", "", tt.Headers, tt.TimeoutSec)
+		return dispatchPublicAPICall(sess.FetchContext(), u, method, "", "", tt.Headers, tt.TimeoutSec)
 	}
 	args := map[string]any{"url": u, "method": method, "__pipe_following": true}
 	if saveTo != "" {
@@ -164,10 +165,10 @@ func onCredentialHost(sess *ToolSession, cred, rawURL string) bool {
 	return err1 == nil && err2 == nil && base.Host != "" && strings.EqualFold(base.Host, u.Host)
 }
 
-// downloadPublic fetches a public URL into the workspace under the same size
-// cap a credential's save_to has, with fetch_url's public-address rule.
+// downloadPublic fetches a URL no credential covers into the workspace under
+// the same size cap a credential's save_to has, with fetch_url's reach.
 func downloadPublic(sess *ToolSession, rawURL, rel string) (int64, error) {
-	if err := RefuseNonPublicHost(rawURL); err != nil {
+	if err := RefuseHostFor(rawURL, sess.ForOutsideParty()); err != nil {
 		return 0, err
 	}
 	dest, err := ResolveWorkspacePath(sess.WorkspaceDir, rel)
@@ -179,7 +180,7 @@ func downloadPublic(sess *ToolSession, rawURL, rel string) (int64, error) {
 		return 0, err
 	}
 	req.Header.Set("User-Agent", publicAPIUserAgent)
-	client := NewPublicHTTPClient()
+	client := sourcehooks.FetchHTTPClient(sess.ForOutsideParty())
 	client.Timeout = 10 * time.Minute
 	resp, err := client.Do(req)
 	if err != nil {

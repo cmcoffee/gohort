@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/cmcoffee/gohort/core/media"
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 )
 
 // BrowseConfig records where page rendering happens.
@@ -107,6 +108,13 @@ func BrowsePeer() (RemotePeer, bool) {
 // fetch fails — and a guarded fetch fails precisely on the URLs the guard
 // refuses. A caller that forgot to re-check before falling back would hand
 // Chromium a file:// or metadata URL; here, no caller can.
+// BrowseFor is BrowserFetchFunc with ctx: a context marked by
+// sourcehooks.WithNetworkReach (ToolSession.FetchContext) may render a page on
+// this network, rendered here; any other keeps to public addresses.
+func BrowseFor(ctx context.Context, url string, maxChars int) (string, error) {
+	return browseRouted(ctx, url, maxChars)
+}
+
 func installBrowseRouting() {
 	BrowserFetchFunc = func(url string, maxChars int) (string, error) {
 		return browseRouted(context.Background(), url, maxChars)
@@ -117,16 +125,25 @@ func installBrowseRouting() {
 // with ctx: the peer browse handler passes the peer's request, so the
 // renderer it reaches knows the page is a peer's and does not log it.
 func browseRouted(ctx context.Context, url string, maxChars int) (string, error) {
-	if err := RefuseNonPublicHost(url); err != nil {
+	// A page on this network is rendered here or not at all: a connector or
+	// a peer could not reach it, and is not told its address.
+	if err := RefuseHostFor(url, !sourcehooks.NetworkReachIn(ctx)); err != nil {
 		return "", err
 	}
-	if name, ok := media.ChosenConnection(strings.TrimSpace(LoadBrowseConfig().Source)); ok {
+	name, toConnector := media.ChosenConnection(strings.TrimSpace(LoadBrowseConfig().Source))
+	p, toPeer := BrowsePeer()
+	if toConnector || toPeer {
+		if err := RefuseNonPublicHost(url); err != nil {
+			return "", fmt.Errorf("%w: page rendering is sent elsewhere, which cannot reach this network", err)
+		}
+	}
+	if toConnector {
 		if media.PageService == nil {
 			return "", fmt.Errorf("page rendering is set to the connector %s, and this build has no connectors linked", name)
 		}
 		return media.PageService(ctx, name, url, maxChars)
 	}
-	if p, ok := BrowsePeer(); ok {
+	if toPeer {
 		return peerBrowseFetch(p, url, maxChars)
 	}
 	browseMu.RLock()

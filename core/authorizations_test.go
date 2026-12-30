@@ -390,12 +390,16 @@ func TestSiteFromInput(t *testing.T) {
 		"https://Hooks.Example.com:8443/path?q=1": "hooks.example.com",
 		"hooks.example.com.":                      "hooks.example.com",
 		"203.0.113.9":                             "203.0.113.9",
+		// This network's hosts are sent to as well, so they can be trusted.
+		"intranet":    "intranet",
+		"192.168.1.5": "192.168.1.5",
+		"localhost":   "localhost",
 	} {
 		if got, why := SiteFromInput(in); got != want || why != "" {
 			t.Errorf("%q -> %q (%s), want %q", in, got, why, want)
 		}
 	}
-	for _, in := range []string{"", "*.example.com", "intranet", "192.168.1.5", "localhost"} {
+	for _, in := range []string{"", "*.example.com", "169.254.169.254", "[fd00:ec2::254]"} {
 		if got, why := SiteFromInput(in); why == "" {
 			t.Errorf("%q was accepted as %q", in, got)
 		}

@@ -82,6 +82,50 @@ func NewPublicHTTPClient() *http.Client {
 	return &http.Client{Transport: tr, CheckRedirect: publicRedirectCheck}
 }
 
+// NewNetworkHTTPClient is NewPublicHTTPClient reaching this network as well
+// as the internet, every dial but a cloud metadata address's (NetworkDialer):
+// what an agent's own fetch goes through on a turn for its people.
+func NewNetworkHTTPClient() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil // a proxy would dial on our behalf, past the check below
+	tr.DialContext = NetworkDialer().DialContext
+	tr.TLSHandshakeTimeout = HTTPConnectTimeout
+	tr.ResponseHeaderTimeout = HTTPRequestTimeout
+	return &http.Client{Transport: tr, CheckRedirect: publicRedirectCheck}
+}
+
+// FetchHTTPClient is the client an agent's fetch goes through: public
+// addresses only when public (a turn for a person outside gohort), this
+// network as well otherwise.
+func FetchHTTPClient(public bool) *http.Client {
+	if public {
+		return NewPublicHTTPClient()
+	}
+	return NewNetworkHTTPClient()
+}
+
+// networkReachKey marks a context whose fetches may reach this network
+// (WithNetworkReach). Unmarked is public addresses only, so work that carries
+// no mark (a peer's request, a call from somewhere that did not decide) keeps
+// to the internet.
+type networkReachKey struct{}
+
+// WithNetworkReach is ctx saying its fetches may reach this network as well
+// as the internet: set for a turn of gohort's own people, never for a peer's
+// request or a person outside gohort.
+func WithNetworkReach(ctx context.Context) context.Context {
+	return context.WithValue(ctx, networkReachKey{}, true)
+}
+
+// NetworkReachIn reports ctx carrying WithNetworkReach.
+func NetworkReachIn(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(networkReachKey{}).(bool)
+	return v
+}
+
 // publicRedirectCheck is the public client's redirect policy. A 307 or 308
 // re-sends a request's method and body, so a write approved for one host
 // would go to whichever host the response names: a write follows a redirect

@@ -22,6 +22,7 @@ import (
 	"github.com/cmcoffee/gohort/core/filenotes"
 	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/gohort/core/sandbox"
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 )
 
 // EnsureGohortLibDir must drop the executable fetch-family shims into the
@@ -86,7 +87,7 @@ func TestCurlStandInIsHeldToTheHooksRules(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true }))
 	defer srv.Close()
 	work := t.TempDir()
-	hook, err := NewSandboxHook(work, []string{"fetch"}, &ToolSession{Username: "owner"})
+	hook, err := NewSandboxHook(work, []string{"fetch"}, &ToolSession{Username: "outside:key1:pat"})
 	if err != nil || hook == nil {
 		t.Fatalf("hook: %v", err)
 	}
@@ -248,8 +249,10 @@ func TestGitRunsInTheSandboxAndFetchesThroughTheHook(t *testing.T) {
 		t.Error("a refused push sent a request")
 	}
 	mu.Unlock()
-	if out, code := run("clone", uncovered.URL+"/repo.git", "copy2"); code == 0 || !strings.Contains(out, "non-public host") {
-		t.Errorf("a server no credential covers is held to the hook's rule: exit %d\n%s", code, out)
+	// A person's run reaches this network, as fetch_url does: a server here
+	// that no credential covers is cloned plainly.
+	if out, code := run("clone", uncovered.URL+"/repo.git", "copy2"); code != 0 {
+		t.Errorf("a server on this network no credential covers: exit %d\n%s", code, out)
 	}
 }
 
@@ -532,5 +535,33 @@ func TestTheRelayForwarderAndGitNotesCarryTheRunsToken(t *testing.T) {
 	notes.Env = env
 	if got, _ := notes.CombinedOutput(); !strings.Contains(string(got), "may not fetch") {
 		t.Errorf("relay_notes: %s", got)
+	}
+}
+
+// A tunnel dials with its run's reach: a context marked for this network
+// (a person's run) reaches a server here, an unmarked one (a person outside
+// gohort) is refused where it dials.
+func TestATunnelDialsWithItsRunsReach(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	c, err := relayDial(sourcehooks.WithNetworkReach(context.Background()), ln.Addr().String())
+	if err != nil {
+		t.Fatalf("a person's tunnel to this network: %v", err)
+	}
+	c.Close()
+	if _, err := relayDial(context.Background(), ln.Addr().String()); err == nil || !strings.Contains(err.Error(), "non-public") {
+		t.Errorf("an unmarked tunnel reached this network: %v", err)
 	}
 }

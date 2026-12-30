@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/launcher"
 	"github.com/go-rod/rod/lib/proto"
@@ -86,6 +87,12 @@ func logTarget(ctx context.Context, target string) string {
 	return target
 }
 
+// FetchPageCtx is FetchPage within ctx: a context marked by
+// sourcehooks.WithNetworkReach renders a page on this network too.
+func FetchPageCtx(ctx context.Context, target string, maxChars int) (string, []textutil.PageImage, error) {
+	return shared.fetchPageCtx(ctx, target, maxChars)
+}
+
 // FetchPage is Fetch with the content images the rendered page shows
 // (textutil.PageImages), for a tool that lists them after the text so the
 // agent can fetch the one an answer is in. Local rendering only: the routed
@@ -142,6 +149,10 @@ type BrowsePageTool struct {
 	mu      sync.Mutex
 	// windowed: the browser runs in a window on a virtual screen.
 	windowed bool
+	// networkGuard is the address of the guard a page that may reach this
+	// network goes through (pageContext); the launch's own guard keeps to
+	// public addresses.
+	networkGuard string
 }
 
 func (t *BrowsePageTool) Name() string       { return "browse_page" }
@@ -193,6 +204,9 @@ func (t *BrowsePageTool) launch() {
 		// The browser's only way out (dial_guard.go). Without it Chromium
 		// dials whatever a page names, the LAN included.
 		guard, gerr := startDialGuard(&dialGuard{})
+		if gerr == nil {
+			t.networkGuard, gerr = startDialGuard(&dialGuard{allowed: notMetadata})
+		}
 		if gerr != nil {
 			t.initErr = fmt.Errorf("starting the browser's network guard: %w", gerr)
 			Log("[browser] %v", t.initErr)
@@ -305,7 +319,7 @@ func (t *BrowsePageTool) fetchPage(target string, maxChars int) (string, []textu
 // fetchPageCtx is fetchPage within parent: ended when it is, and carrying
 // its peer mark to the log lines below.
 func (t *BrowsePageTool) fetchPageCtx(parent context.Context, target string, maxChars int) (string, []textutil.PageImage, error) {
-	if err := RefuseNonPublicHost(target); err != nil {
+	if err := RefuseHostFor(target, !sourcehooks.NetworkReachIn(parent)); err != nil {
 		return "", nil, err
 	}
 	budget := browsePageTotalBudget()
@@ -463,6 +477,23 @@ type rendered struct {
 	base    *url.URL
 }
 
+// pageContext is a throwaway browser context for one page (no cookies or
+// storage carried between users of the one shared profile): through the
+// network guard when ctx may reach this network
+// (sourcehooks.WithNetworkReach), else the launch's public-only guard.
+func (t *BrowsePageTool) pageContext(ctx context.Context, b *rod.Browser) (*rod.Browser, error) {
+	if !sourcehooks.NetworkReachIn(ctx) || t.networkGuard == "" {
+		return b.Incognito()
+	}
+	res, err := proto.TargetCreateBrowserContext{ProxyServer: "http://" + t.networkGuard, ProxyBypassList: "<-loopback>"}.Call(b)
+	if err != nil {
+		return nil, err
+	}
+	inc := *b
+	inc.BrowserContextID = res.BrowserContextID
+	return &inc, nil
+}
+
 // renderPage loads target in a throwaway browser context and returns what
 // it read. scripts
 // false renders with JavaScript off, which reads what the server sent.
@@ -473,7 +504,7 @@ type rendered struct {
 // page of the same site in the same context can share the busy renderer.
 // Closing the context ends its renderer, busy or not.
 func renderPage(ctx context.Context, b *rod.Browser, target string, scripts bool) (rendered, error) {
-	inc, err := b.Incognito()
+	inc, err := shared.pageContext(ctx, b)
 	if err != nil {
 		return rendered{}, fmt.Errorf("creating browser context: %w", err)
 	}
@@ -685,10 +716,10 @@ func (t *BrowsePageTool) runImpl(args map[string]any, sess *ToolSession) (string
 	if why := textutil.URLSecretReason(target); why != "" {
 		return "", fmt.Errorf("refused: this URL carries %s. Secrets are never passed in tool arguments: use the credential's own fetch_url_<name> tool (check_credential shows which exist), which attaches the key server-side. Nothing was sent", why)
 	}
-	// SSRF guard — same rules as fetch_url, and now literally the same code:
-	// this check had been copy-pasted here, into the sandbox hook, and was
-	// about to be pasted a third time into the peer endpoint.
-	if err := RefuseNonPublicHost(target); err != nil {
+	// fetch_url's reach: this network as well as the internet, never a
+	// metadata address, and public addresses only on a turn for a person
+	// outside gohort. The same code as the sandbox hook and the peer endpoint.
+	if err := RefuseHostFor(target, sess.ForOutsideParty()); err != nil {
 		return "", err
 	}
 
@@ -699,7 +730,7 @@ func (t *BrowsePageTool) runImpl(args map[string]any, sess *ToolSession) (string
 	// so an answer that is IN an image can be fetched and looked at; a page a
 	// peer rendered has none.
 	takeRenderedImages(target) // a stale record must not stand in for this render's
-	text, err := BrowserFetchFunc(target, 10000)
+	text, err := BrowseFor(sess.FetchContext(), target, 10000)
 	if err != nil {
 		return "", err
 	}

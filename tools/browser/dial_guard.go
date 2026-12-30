@@ -43,6 +43,10 @@ type dialGuard struct {
 	once sync.Once
 }
 
+// notMetadata is the network guard's rule: this network and the internet,
+// every address but a cloud metadata one.
+func notMetadata(ip net.IP) bool { return !sourcehooks.MetadataIP(ip) }
+
 func (g *dialGuard) permits(ip net.IP) bool {
 	if g.allowed != nil {
 		return g.allowed(ip)

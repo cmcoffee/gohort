@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -70,4 +72,22 @@ func TestTheNetworkDialerRefusesOnlyMetadataAddresses(t *testing.T) {
 		t.Fatalf("a loopback service beside gohort: %v", err)
 	}
 	c.Close()
+}
+
+// FetchHTTPClient keeps a public caller off this network where it dials, and
+// lets any other reach it.
+func TestFetchHTTPClientPicksItsReach(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("here")) }))
+	defer srv.Close()
+	resp, err := FetchHTTPClient(false).Get(srv.URL)
+	if err != nil {
+		t.Fatalf("a caller with this network's reach: %v", err)
+	}
+	resp.Body.Close()
+	if _, err := FetchHTTPClient(true).Get(srv.URL); err == nil || !strings.Contains(err.Error(), "non-public") {
+		t.Errorf("a public caller reached this network: %v", err)
+	}
+	if NetworkReachIn(context.Background()) || !NetworkReachIn(WithNetworkReach(context.Background())) {
+		t.Error("the reach mark does not read back")
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"compress/zlib"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,7 @@ import (
 	"github.com/cmcoffee/gohort/core/outbound"
 	"github.com/cmcoffee/gohort/core/safefile"
 	"github.com/cmcoffee/gohort/core/service"
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 	"github.com/cmcoffee/gohort/core/textutil"
 	"github.com/cmcoffee/gohort/tools/browser"
 	"github.com/cmcoffee/snugforge/apiclient"
@@ -330,7 +332,7 @@ const fetchURLMaxSaveBytes = 100 * 1024 * 1024
 // gets free re-reads.
 const fetchURLCacheTTL = 10 * time.Minute
 
-// fetch_url's network calls go through core.NewPublicHTTPClient(), which
+// fetch_url's network calls go through sourcehooks.FetchHTTPClient, which
 // ties the connect + time-to-first-byte bounds to the operator-configured
 // Network Timeouts so a dead server fails fast instead of stalling the
 // agent round / pipeline stage behind it (see that helper for details).
@@ -418,15 +420,19 @@ func (t *FetchURLTool) runImpl(args map[string]any, sess *ToolSession) (string, 
 		}
 	}
 
-	// SSRF guard: refuse loopback + private-network + .local hosts that are
-	// covered by NO credential (covered ones auto-routed above), so the tool
-	// can't be used to probe the server's own internal services.
-	// IsNonPublicHost is the one list (CGNAT and every other reserved
-	// range, .localhost): a copy here missed 100.64.0.0/10 (a security
-	// scan, 2026-12-29). The address dialled is checked again by
-	// NewPublicHTTPClient.
-	if host := parsed.Hostname(); host != "" && IsNonPublicHost(host) {
-		return "", nonPublicRefusal(target, host, sess)
+	// A host no credential covers (covered ones were routed above) is
+	// fetched plainly: on this network as well as the internet, never a
+	// cloud metadata address, and on a turn for a person outside gohort
+	// public addresses only (IsNonPublicHost, the one list: CGNAT and every
+	// other reserved range, .localhost). The address dialled is checked
+	// again (sourcehooks.FetchHTTPClient).
+	if host := parsed.Hostname(); host != "" {
+		if sess.ForOutsideParty() && IsNonPublicHost(host) {
+			return "", nonPublicRefusal(target, host, sess)
+		}
+		if err := RefuseHostFor(target, sess.ForOutsideParty()); err != nil {
+			return "", err
+		}
 	}
 
 	// Non-GET / body-bearing / custom-header path: send the request
@@ -471,10 +477,10 @@ func (t *FetchURLTool) runImpl(args map[string]any, sess *ToolSession) (string, 
 	// (rather than a hard error wasting the round). Text responses
 	// that would be truncated also cache the full content for follow-up
 	// reading via read_file.
-	mime, _ := peekContentType(target)
+	mime, _ := peekContentType(sess.FetchContext(), target)
 	if isBinaryMime(mime) {
 		if sess != nil && sess.WorkspaceDir != "" {
-			cachePath, savedAt, written, err := fetchAndCache(target, sess.WorkspaceDir, mime)
+			cachePath, savedAt, written, err := fetchAndCache(sess.FetchContext(), target, sess.WorkspaceDir, mime)
 			if err != nil {
 				return "", fmt.Errorf("response is %q (binary) and auto-cache failed: %w. Retry with save_to=<path>", mime, err)
 			}
@@ -563,7 +569,7 @@ func fetchResult(sess *ToolSession, target string, page fetchedPage, offset int)
 // headless browser when that was refused or walled. The caller serves it a
 // part at a time.
 func readWholePage(sess *ToolSession, target string) (fetchedPage, error) {
-	text, meta, err := fetchArticleInternal(target, 0)
+	text, meta, err := fetchArticleInternal(sess.FetchContext(), target, 0)
 	text = strings.TrimSpace(text)
 	// A refused request or a wall (a captcha, a "checking your browser"
 	// page) gets one try in the headless browser before the agent hears of
@@ -571,7 +577,7 @@ func readWholePage(sess *ToolSession, target string) (fetchedPage, error) {
 	// this itself, and at the moment of failure a model often did not.
 	via := ""
 	if blocked := blockedFetch(err, text); blocked != "" {
-		rendered, images, berr := browser.FetchPage(target, 0)
+		rendered, images, berr := browser.FetchPageCtx(sess.FetchContext(), target, 0)
 		rendered = strings.TrimSpace(rendered)
 		// A page, not a wall and not a stub: a refusal rendered in a browser is
 		// still a refusal ("Forbidden"), and reading it as the page would be
@@ -633,7 +639,7 @@ var errFetchCacheOff = errors.New("the fetch cache is disabled on this deploymen
 // Hits the cache (skipping the network call) when an entry exists
 // and is younger than fetchURLCacheTTL — touches mtime on hit so the
 // LRU evictor sees real access times, not just write times.
-func fetchAndCache(target, workspaceDir, mime string) (string, string, int64, error) {
+func fetchAndCache(parent context.Context, target, workspaceDir, mime string) (string, string, int64, error) {
 	// Refused before the hit check too: an operator who turned the cache off
 	// should not have it keep answering from what it held before.
 	if FetchCacheQuotaBytes() <= 0 {
@@ -656,14 +662,14 @@ func fetchAndCache(target, workspaceDir, mime string) (string, string, int64, er
 	if err := safefile.MkdirAllIn(workspaceDir, filepath.Dir(cacheAbs), 0755); err != nil {
 		return "", "", 0, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 60*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", target, nil)
 	if err != nil {
 		return "", "", 0, err
 	}
 	req.Header.Set("User-Agent", "gohort/fetch_url")
-	resp, err := NewPublicHTTPClient().Do(req)
+	resp, err := sourcehooks.FetchHTTPClient(!sourcehooks.NetworkReachIn(ctx)).Do(req)
 	if err != nil {
 		return "", "", 0, err
 	}
@@ -893,7 +899,7 @@ func fetchURLDirect(sess *ToolSession, target, method, body string, customHeader
 	if body != "" && req.Header.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := NewPublicHTTPClient().Do(req)
+	resp, err := sourcehooks.FetchHTTPClient(sess.ForOutsideParty()).Do(req)
 	if err != nil {
 		return "", fmt.Errorf("fetch_url: %w", err)
 	}
@@ -974,7 +980,7 @@ func fetchURLToFile(sess *ToolSession, target, absPath, displayPath string) (str
 		return "", fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("User-Agent", "gohort/fetch_url")
-	resp, err := NewPublicHTTPClient().Do(req)
+	resp, err := sourcehooks.FetchHTTPClient(sess.ForOutsideParty()).Do(req)
 	if err != nil {
 		return "", fmt.Errorf("fetch failed: %w", err)
 	}
@@ -1011,8 +1017,8 @@ func fetchURLToFile(sess *ToolSession, target, absPath, displayPath string) (str
 // peekContentType issues a tiny GET (range-limited if the server
 // supports it) just to read the Content-Type header. Falls back to
 // silent success on error — the caller treats unknown as "try text".
-func peekContentType(target string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func peekContentType(parent context.Context, target string) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", target, nil)
 	if err != nil {
@@ -1020,7 +1026,7 @@ func peekContentType(target string) (string, error) {
 	}
 	req.Header.Set("User-Agent", "gohort/fetch_url")
 	req.Header.Set("Range", "bytes=0-0")
-	resp, err := NewPublicHTTPClient().Do(req)
+	resp, err := sourcehooks.FetchHTTPClient(!sourcehooks.NetworkReachIn(parent)).Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -1355,16 +1361,21 @@ type httpStatusError struct{ code int }
 
 func (e *httpStatusError) Error() string { return fmt.Sprintf("HTTP %d", e.code) }
 
+// pipelineFetch is the context a pipeline's fetch runs in (FetchArticle): a
+// pipeline works for gohort's own people, so it reaches this network as well
+// as the internet, never a metadata address.
+func pipelineFetch() context.Context { return sourcehooks.WithNetworkReach(context.Background()) }
+
 // FetchArticleWithMeta fetches a URL and returns both readable text and metadata.
 func FetchArticleWithMeta(target_url string, max_chars int) (string, SourceMeta, error) {
-	text, meta, err := fetchArticleInternal(target_url, max_chars)
+	text, meta, err := fetchArticleInternal(pipelineFetch(), target_url, max_chars)
 	return text, meta, err
 }
 
 // FetchArticle fetches a URL and extracts readable text content from the HTML.
 // Returns up to max_chars characters of extracted text.
 func FetchArticle(target_url string, max_chars int) (string, error) {
-	text, _, err := fetchArticleInternal(target_url, max_chars)
+	text, _, err := fetchArticleInternal(pipelineFetch(), target_url, max_chars)
 	return text, err
 }
 
@@ -1373,7 +1384,7 @@ func FetchArticle(target_url string, max_chars int) (string, error) {
 // browse_page that fetch_url does. Both call sites here and in
 // core/sandbox_hook.go consult ShouldAutoBrowseURL directly.
 
-func fetchArticleInternal(target_url string, max_chars int) (string, SourceMeta, error) {
+func fetchArticleInternal(ctx context.Context, target_url string, max_chars int) (string, SourceMeta, error) {
 	var meta SourceMeta
 	if target_url == "" {
 		return "", meta, fmt.Errorf("empty URL")
@@ -1388,6 +1399,10 @@ func fetchArticleInternal(target_url string, max_chars int) (string, SourceMeta,
 	if err != nil {
 		return "", meta, fmt.Errorf("parsing URL: %w", err)
 	}
+	public := !sourcehooks.NetworkReachIn(ctx)
+	if err := RefuseHostFor(target_url, public); err != nil {
+		return "", meta, err
+	}
 
 	// Known JS-heavy URLs: skip the HTTP path and go straight to the browser.
 	// Uses the shared ShouldAutoBrowseURL (core/js_domains.go) so the
@@ -1396,7 +1411,7 @@ func fetchArticleInternal(target_url string, max_chars int) (string, SourceMeta,
 	// in a script via gohort.fetch_url succeeds via the same Chromium path.
 	// Falls through to HTTP on browser failure so the caller's never left empty-handed.
 	if ShouldAutoBrowseURL(target_url) {
-		text, images, berr := browser.FetchPage(target_url, max_chars)
+		text, images, berr := browser.FetchPageCtx(ctx, target_url, max_chars)
 		if berr == nil && strings.TrimSpace(text) != "" {
 			Debug("[fetch] browser fetch %s → %d chars", target_url, len(text))
 			meta.Images = images
@@ -1405,22 +1420,22 @@ func fetchArticleInternal(target_url string, max_chars int) (string, SourceMeta,
 		Debug("[fetch] browser failed for %s (%v), falling back to HTTP", meta.Domain, berr)
 	}
 
-	client := &apiclient.APIClient{
-		Server:         parsed.Host,
-		URLScheme:      parsed.Scheme,
-		AgentString:    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-		ConnectTimeout: 5 * time.Second,
-		RequestTimeout: 10 * time.Second,
-	}
-
-	req_path := parsed.RequestURI()
-	req, err := client.NewRequest("GET", req_path)
+	// The address dialled is checked, redirects included, which a plain
+	// client did not do: a public page could redirect inward. Certificates
+	// are not checked, as they never were on this read, so a site on this
+	// network with its own certificate still reads.
+	client := sourcehooks.FetchHTTPClient(public)
+	tr := client.Transport.(*http.Transport)
+	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	tr.TLSHandshakeTimeout, tr.ResponseHeaderTimeout = 5*time.Second, 10*time.Second
+	req, err := http.NewRequestWithContext(ctx, "GET", target_url, nil)
 	if err != nil {
 		return "", meta, fmt.Errorf("creating request: %w", err)
 	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 	req.Header.Set("Accept", fetchAccept)
 
-	resp, err := client.SendRawRequest("", req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", meta, fmt.Errorf("fetching URL: %w", err)
 	}
@@ -1481,7 +1496,7 @@ func fetchArticleInternal(target_url string, max_chars int) (string, SourceMeta,
 		// left alone (see ShouldBrowserRetryResult). Keep whichever
 		// extraction is richer.
 		if ShouldBrowserRetryResult(content_type, text) {
-			if rendered, images, berr := browser.FetchPage(target_url, max_chars); berr == nil {
+			if rendered, images, berr := browser.FetchPageCtx(ctx, target_url, max_chars); berr == nil {
 				if rendered = strings.TrimSpace(rendered); len(rendered) > len(strings.TrimSpace(text)) {
 					Debug("[fetch] thin static result (%d chars), recovered %d via browse_page: %s", len(text), len(rendered), target_url)
 					text = rendered

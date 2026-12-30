@@ -23,7 +23,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -38,6 +37,7 @@ import (
 	"github.com/cmcoffee/gohort/core/media"
 	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/gohort/core/promotion"
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 	"github.com/cmcoffee/gohort/core/textutil"
 )
 
@@ -1754,18 +1754,13 @@ func fetchAutofillURL(ctx context.Context, u string) ([]byte, string, error) {
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return nil, "", fmt.Errorf("unsupported scheme %q", parsed.Scheme)
 	}
-	host := parsed.Hostname()
-	if host == "" {
+	if parsed.Hostname() == "" {
 		return nil, "", fmt.Errorf("missing host")
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
-			return nil, "", fmt.Errorf("refusing non-public host: %s", host)
-		}
-	}
-	lower := strings.ToLower(host)
-	if lower == "localhost" || strings.HasSuffix(lower, ".local") || strings.HasSuffix(lower, ".internal") {
-		return nil, "", fmt.Errorf("refusing non-public host: %s", host)
+	// A collection is its owner's, a person here: fetch_url's reach, this
+	// network as well as the internet, never a cloud metadata address.
+	if err := RefuseHostFor(u, false); err != nil {
+		return nil, "", err
 	}
 	fctx, cancel := context.WithTimeout(ctx, autofillPerFetch())
 	defer cancel()
@@ -1779,9 +1774,9 @@ func fetchAutofillURL(ctx context.Context, u string) ([]byte, string, error) {
 	// first-byte to the configured Network Timeouts so a dead URL fails
 	// fast instead of stalling autofill for the full autofillPerFetch
 	// window. The 30s fctx above stays the overall body cap.
-	// Public-only at dial time: the host check above reads the URL, not
+	// Checked at dial time too: the host check above reads the URL, not
 	// where its name resolves or where it redirects.
-	resp, err := NewPublicHTTPClient().Do(req)
+	resp, err := sourcehooks.FetchHTTPClient(false).Do(req)
 	if err != nil {
 		return nil, "", err
 	}
@@ -1839,15 +1834,15 @@ func fetchAndExtractForIngest(ctx context.Context, u string) (name, text string,
 	if len(text) >= ingestMinChars {
 		return name, text, raw, mime, nil
 	}
-	// A URL the static path refused (scheme / non-public host) is not a
+	// A URL the static path refused (scheme / metadata host) is not a
 	// failed fetch to retry through the browser: it stays refused.
-	if err := RefuseNonPublicHost(u); err != nil {
+	if err := RefuseHostFor(u, false); err != nil {
 		return "", "", nil, "", err
 	}
 	// Static path got a JS-only skeleton / soft block / nothing. Retry
 	// through the headless browser; keep whichever extraction is richer.
 	if BrowserFetchFunc != nil {
-		if rendered, berr := BrowserFetchFunc(u, ingestBrowserMaxChars()); berr == nil {
+		if rendered, berr := BrowseFor(sourcehooks.WithNetworkReach(ctx), u, ingestBrowserMaxChars()); berr == nil {
 			if rendered = strings.TrimSpace(rendered); len(rendered) > len(text) {
 				if name == "" {
 					name = nameFromURL(u, "text/html")

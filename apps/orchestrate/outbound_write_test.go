@@ -151,7 +151,8 @@ func TestASiteIsAddedBeforeAnAgentSendsToIt(t *testing.T) {
 	if !hostTrusted("alice", "hooks.example.com") {
 		t.Fatal("the site part of the link was not trusted")
 	}
-	for _, bad := range []string{"", "localhost", "10.0.0.5", "*.example.com", "intranet"} {
+	// This network's hosts are sites too: writes there ask like any other.
+	for _, bad := range []string{"", "169.254.169.254", "*.example.com"} {
 		if code := grant(bad, "allow"); code != http.StatusBadRequest {
 			t.Errorf("%q was taken as a site: %d", bad, code)
 		}

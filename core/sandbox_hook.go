@@ -1247,8 +1247,8 @@ func (h *SandboxHook) relayGit(conn net.Conn, req *http.Request) {
 			return
 		}
 	default:
-		if IsNonPublicHost(u.Hostname()) {
-			fail(http.StatusForbidden, fmt.Sprintf("git: refusing to reach non-public host %s, same rule as fetch_url", u.Hostname()))
+		if what := h.refusedHost(u.Hostname()); what != "" {
+			fail(http.StatusForbidden, fmt.Sprintf("git: refusing to reach %s, same rule as fetch_url", what))
 			return
 		}
 		baseCtx, releaseConn := h.Sess.Network.DeriveCancelCtx(context.Background())
@@ -1259,9 +1259,9 @@ func (h *SandboxHook) relayGit(conn net.Conn, req *http.Request) {
 				out.Header.Set(k, v)
 			}
 			Log("[hook/relay] git %s %s", req.Method, rawURL)
-			// Public addresses only, checked on the address dialled,
-			// redirects included (NewPublicHTTPClient).
-			resp, rerr = NewPublicHTTPClient().Do(out)
+			// fetch_url's reach, checked on the address dialled, redirects
+			// included (sourcehooks.FetchHTTPClient).
+			resp, rerr = sourcehooks.FetchHTTPClient(h.publicOnly()).Do(out)
 		}
 		if rerr != nil {
 			cancel()
@@ -1283,11 +1283,15 @@ func (h *SandboxHook) relayGit(conn net.Conn, req *http.Request) {
 
 // relayDial opens a tunnel's connection, and relayConnectPorts are the ports
 // a tunnel may reach. Variables so a test can aim a tunnel at a server of its
-// own; anywhere else, public addresses only (checked on the address dialled)
+// own; anywhere else, fetch_url's reach (a ctx marked WithNetworkReach adds
+// this network, never a metadata address; checked on the address dialled)
 // and https's port only. A tunnel is raw TCP that gohort cannot read, so it
 // carries HTTPS and nothing else: not ssh, not mail, not a database.
 var (
 	relayDial = func(ctx context.Context, addr string) (net.Conn, error) {
+		if sourcehooks.NetworkReachIn(ctx) {
+			return sourcehooks.NetworkDialer().DialContext(ctx, "tcp", addr)
+		}
 		return sourcehooks.PublicDialer().DialContext(ctx, "tcp", addr)
 	}
 	relayConnectPorts = map[string]bool{"443": true}
@@ -1298,6 +1302,24 @@ const relayTunnelMax = 30 * time.Minute
 
 // relayProxyRefused answers a proxy request that may not go, and reports
 // whether it did: it needs this run's token and the proxy grant.
+// publicOnly is the run keeping to public addresses: a turn for a person
+// outside gohort. Any other reaches this network as well, every address but
+// a cloud metadata one.
+func (h *SandboxHook) publicOnly() bool { return h.Sess.ForOutsideParty() }
+
+// refusedHost is "" when the run may reach host, or the host named as what
+// it is: a non-public host for a run that keeps to public addresses, or a
+// cloud metadata address.
+func (h *SandboxHook) refusedHost(host string) string {
+	if !hostRefusedFor(host, h.publicOnly()) {
+		return ""
+	}
+	if h.publicOnly() {
+		return "non-public host " + host
+	}
+	return host + ", a cloud metadata address"
+}
+
 func (h *SandboxHook) relayProxyRefused(conn net.Conn, req *http.Request) bool {
 	if !h.relayProxyAuthorized(req) {
 		relayReply(conn, http.StatusProxyAuthRequired, "this proxy is the sandbox run's own: use the HTTPS_PROXY it was given", "Proxy-Authenticate", `Basic realm="gohort"`)
@@ -1338,6 +1360,9 @@ func (h *SandboxHook) relayConnect(conn net.Conn, br *bufio.Reader, req *http.Re
 	ctx, cancel := context.WithTimeout(baseCtx, relayTunnelMax)
 	defer cancel()
 	dialCtx, dialCancel := context.WithTimeout(ctx, 30*time.Second)
+	if !h.publicOnly() {
+		dialCtx = sourcehooks.WithNetworkReach(dialCtx)
+	}
 	up, err := relayDial(dialCtx, req.Host)
 	dialCancel()
 	if err != nil {
@@ -1394,8 +1419,8 @@ func (h *SandboxHook) relayPlain(conn net.Conn, req *http.Request) {
 		relayReply(conn, http.StatusBadRequest, "an https request through the proxy is a CONNECT tunnel")
 		return
 	}
-	if IsNonPublicHost(req.URL.Hostname()) {
-		relayReply(conn, http.StatusForbidden, fmt.Sprintf("refusing to reach non-public host %s, same rule as fetch_url", req.URL.Hostname()))
+	if what := h.refusedHost(req.URL.Hostname()); what != "" {
+		relayReply(conn, http.StatusForbidden, fmt.Sprintf("refusing to reach %s, same rule as fetch_url", what))
 		return
 	}
 	// Plain HTTP shows its method, unlike a CONNECT tunnel, so a write to a
@@ -1431,7 +1456,7 @@ func (h *SandboxHook) relayPlain(conn net.Conn, req *http.Request) {
 		return
 	}
 	out.Body, out.ContentLength, out.TransferEncoding = io.NopCloser(bytes.NewReader(body)), int64(len(body)), nil
-	client := NewPublicHTTPClient()
+	client := sourcehooks.FetchHTTPClient(h.publicOnly())
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(out)
 	if err != nil {
@@ -1691,8 +1716,8 @@ func (h *SandboxHook) handleFetch(conn net.Conn, params map[string]interface{}) 
 	// reaching here is covered by NO credential, so a private IP / .local /
 	// .internal target is a genuine SSRF attempt and is refused, same rule as
 	// the LLM-callable fetch_url tool.
-	if host := parsed.Hostname(); host != "" && IsNonPublicHost(host) {
-		writeHookError(conn, fmt.Sprintf("fetch refused: refusing to reach non-public host %s, same rule as the LLM-callable fetch_url tool", host))
+	if what := h.refusedHost(parsed.Hostname()); parsed.Hostname() != "" && what != "" {
+		writeHookError(conn, fmt.Sprintf("fetch refused: refusing to reach %s, same rule as the LLM-callable fetch_url tool", what))
 		return
 	}
 	// A write to a host no credential covered (a covered one was routed
@@ -1723,7 +1748,7 @@ func (h *SandboxHook) handleFetch(conn net.Conn, params map[string]interface{}) 
 		// LLM-callable path uses is sized for LLM token budgets and is
 		// too tight when a script asks for, e.g., a Reddit listing's
 		// JSON (often 50-100KB for 25 posts).
-		out, runErr := BrowserFetchFunc(rawURL, 10*1024*1024)
+		out, runErr := BrowseFor(h.Sess.FetchContext(), rawURL, 10*1024*1024)
 		if runErr != nil {
 			Log("[hook/fetch] browse_page auto-route failed for %s: %v (elapsed=%s), falling through to plain HTTP", rawURL, runErr, time.Since(callStart).Round(time.Millisecond))
 		} else {
@@ -1798,9 +1823,9 @@ func (h *SandboxHook) handleFetch(conn net.Conn, params map[string]interface{}) 
 	// outbound HTTP — fetch_url, source hooks, etc. — so a dead host
 	// fails at the configured request-timeout instead of stalling
 	// until the script-side socket times out.
-	// Public-only: this is the uncredentialed path, so the address actually
-	// dialled must be public too (IsNonPublicHost above reads the URL only).
-	client := NewPublicHTTPClient()
+	// The address actually dialled is checked too (the host check above
+	// reads the URL only): fetch_url's reach, redirects included.
+	client := sourcehooks.FetchHTTPClient(h.publicOnly())
 	Log("[hook/fetch] start %s %s (timeout=%s)", method, url, timeout)
 	callStart := time.Now()
 	resp, err := client.Do(req)
@@ -1942,7 +1967,7 @@ func (h *SandboxHook) handleBrowsePage(conn net.Conn, params map[string]interfac
 		writeHookError(conn, "browse_page refused: url must be an http:// or https:// URL"+SameOriginURLHint(rawURL))
 		return
 	}
-	if err := RefuseNonPublicHost(rawURL); err != nil {
+	if err := RefuseHostFor(rawURL, h.publicOnly()); err != nil {
 		writeHookError(conn, "browse_page refused: "+err.Error()+", same rule as the LLM-callable browse_page tool")
 		return
 	}
@@ -1971,7 +1996,7 @@ func (h *SandboxHook) handleBrowsePage(conn net.Conn, params map[string]interfac
 	// 10000-char cap the LLM-callable BrowsePageTool.Run uses is sized
 	// for LLM token budgets and would chop a verbose Reddit JSON
 	// listing in half. Script side gets the full response.
-	out, err := BrowserFetchFunc(rawURL, 10*1024*1024)
+	out, err := BrowseFor(h.Sess.FetchContext(), rawURL, 10*1024*1024)
 	if err != nil {
 		Log("[hook/browse_page] done elapsed=%s error=%v", time.Since(callStart).Round(time.Millisecond), err)
 		writeHookError(conn, "browse_page: "+err.Error())

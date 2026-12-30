@@ -41,7 +41,7 @@ func TestTheAdminSiteListThroughItsRoutes(t *testing.T) {
 	if code, body := do("root", "POST", "/api/outbound-sites", `{"site":"https://Paste.Example/raw/abc","value":"block"}`); code >= 300 || AdminSites.Policy(RootDB, "paste.example") != PolicyBlock {
 		t.Fatalf("add: %d %s", code, body)
 	}
-	for _, bad := range []string{`{"site":"192.168.1.5","value":"block"}`, `{"site":"paste.example","value":"ask"}`} {
+	for _, bad := range []string{`{"site":"169.254.169.254","value":"block"}`, `{"site":"paste.example","value":"ask"}`} {
 		if code, _ := do("root", "POST", "/api/outbound-sites", bad); code != http.StatusBadRequest {
 			t.Errorf("%s: %d, want 400", bad, code)
 		}
@@ -188,7 +188,7 @@ func TestThePackageSourcesThroughTheirRoutes(t *testing.T) {
 	if _, body := do("root", "GET", "/api/package-sources/builtin", ""); !strings.Contains(body, "nodejs.org") {
 		t.Errorf("a built-in added back is not on the built-in list: %s", body)
 	}
-	for _, bad := range []string{`{"site":"192.168.1.5"}`, `{"site":"203.0.113.9"}`, `{"site":"*.example.com"}`, `{"site":"localhost"}`} {
+	for _, bad := range []string{`{"site":"192.168.1.5"}`, `{"site":"203.0.113.9"}`, `{"site":"*.example.com"}`, `{"site":"169.254.169.254"}`} {
 		if code, _ := do("root", "POST", "/api/package-sources", bad); code != http.StatusBadRequest {
 			t.Errorf("%s: %d, want 400", bad, code)
 		}

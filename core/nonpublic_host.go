@@ -51,6 +51,39 @@ func RefuseNonPublicHost(rawURL string) error {
 	return nil
 }
 
+// RefuseHostFor is the host check an agent's fetch makes before it sends:
+// RefuseNonPublicHost when public (a turn for a person outside gohort);
+// otherwise any http(s) host but a cloud metadata address, written as one.
+// A name that resolves to one is refused where it is dialled
+// (sourcehooks.FetchHTTPClient).
+func RefuseHostFor(rawURL string, public bool) error {
+	if public {
+		return RefuseNonPublicHost(rawURL)
+	}
+	parsed, err := neturl.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return fmt.Errorf("url must be an http:// or https:// URL")
+	}
+	if hostRefusedFor(parsed.Hostname(), false) {
+		return fmt.Errorf("refusing to reach %s: a cloud metadata address, which hands out this machine's own credentials", parsed.Hostname())
+	}
+	return nil
+}
+
+// hostRefusedFor is RefuseHostFor on a bare host: IsNonPublicHost when
+// public, otherwise an empty host or a metadata address written as one.
+func hostRefusedFor(host string, public bool) bool {
+	if public {
+		return IsNonPublicHost(host)
+	}
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return true
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && sourcehooks.MetadataIP(ip)
+}
+
 // GitRemoteLookup resolves a git remote's host for PinPublicGitRemote; a
 // test swaps it.
 var GitRemoteLookup = net.DefaultResolver.LookupIPAddr

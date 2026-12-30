@@ -85,8 +85,8 @@ func (t *ScreenshotPageTool) RunWithSession(args map[string]any, sess *ToolSessi
 		return "", fmt.Errorf("url must be http:// or https://")
 	}
 	// SSRF guard — same rules as fetch_url and browse_page.
-	if host := parsed.Hostname(); host != "" && IsNonPublicHost(host) {
-		return "", fmt.Errorf("refusing to fetch non-public host: %s", host)
+	if err := RefuseHostFor(target, sess.ForOutsideParty()); err != nil {
+		return "", err
 	}
 
 	// Reuse the BrowsePageTool singleton's launched browser — no second
@@ -104,7 +104,7 @@ func (t *ScreenshotPageTool) RunWithSession(args map[string]any, sess *ToolSessi
 
 	// A throwaway context per call, as in fetchImpl: no cookies or storage
 	// carried between users of the one shared profile.
-	inc, err := b.Incognito()
+	inc, err := shared.pageContext(sess.FetchContext(), b)
 	if err != nil {
 		return "", fmt.Errorf("creating browser context: %w", err)
 	}

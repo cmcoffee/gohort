@@ -11,6 +11,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 )
 
 // fullBodyArg marks an api call whose response feeds another tool rather than a
@@ -137,7 +138,7 @@ func dispatchAPIModeTempTool(sess *ToolSession, tt *TempTool, args map[string]an
 		if refusal := sess.OutboundWriteRefusal(method, urlStr, true); refusal != "" {
 			return refusal, nil
 		}
-		raw, err = dispatchPublicAPICall(sess.Context(), urlStr, method, body, tt.ContentType, tt.Headers, tt.TimeoutSec)
+		raw, err = dispatchPublicAPICall(sess.FetchContext(), urlStr, method, body, tt.ContentType, tt.Headers, tt.TimeoutSec)
 	} else {
 		// Headers ride along: a protocol like CalDAV carries required
 		// semantics in one (Depth: 1 on a REPORT/PROPFIND), and without
@@ -306,13 +307,15 @@ func dispatchPublicAPICall(ctx context.Context, urlStr, method, body, contentTyp
 		}
 		req.Header.Set("Content-Type", ct)
 	}
-	// fetch_url's rules, which the comment at the call site always claimed:
-	// an http(s) URL on a public address, checked where the connection is
-	// made. An internal API is reached through a credential that names it.
-	if err := RefuseNonPublicHost(urlStr); err != nil {
-		return "", fmt.Errorf("%w (an internal API is reached through a credential whose base URL names it)", err)
+	// fetch_url's rules: an http(s) URL on this network or the internet,
+	// never a cloud metadata address, and public addresses only on a turn
+	// for a person outside gohort (ctx unmarked), checked where the
+	// connection is made.
+	public := !sourcehooks.NetworkReachIn(ctx)
+	if err := RefuseHostFor(urlStr, public); err != nil {
+		return "", err
 	}
-	client := NewPublicHTTPClient()
+	client := sourcehooks.FetchHTTPClient(public)
 	client.Timeout = publicAPITimeout
 	if timeoutSec > 0 {
 		client.Timeout = time.Duration(timeoutSec) * time.Second

@@ -1,10 +1,13 @@
 package websearch
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	. "github.com/cmcoffee/gohort/core"
 )
 
 // A refusal gets a try in the browser; a page's own answer does not.
@@ -36,7 +39,7 @@ func TestARefusedFetchKeepsItsStatus(t *testing.T) {
 		http.Error(w, "nope", http.StatusForbidden)
 	}))
 	defer srv.Close()
-	_, _, err := fetchArticleInternal(srv.URL+"/page", 8000)
+	_, _, err := fetchArticleInternal(pipelineFetch(), srv.URL+"/page", 8000)
 	if got := blockedFetch(err, ""); got != "HTTP 403" {
 		t.Errorf("a 403 read as %q (err %v)", got, err)
 	}
@@ -56,7 +59,7 @@ func TestAJSONOnlyAPIIsRead(t *testing.T) {
 		w.Write([]byte(body + "\n"))
 	}))
 	defer srv.Close()
-	text, _, err := fetchArticleInternal(srv.URL+"/repos/x/y/releases", 0)
+	text, _, err := fetchArticleInternal(pipelineFetch(), srv.URL+"/repos/x/y/releases", 0)
 	if err != nil {
 		t.Fatalf("the API refused the fetch: %v", err)
 	}
@@ -78,5 +81,36 @@ func TestJSONTypes(t *testing.T) {
 		if isJSONType(ct) != want {
 			t.Errorf("isJSONType(%q) = %v", ct, !want)
 		}
+	}
+}
+
+// A page read reaches this network, and its address is checked where it is
+// dialled, redirects included: a page that redirects to the metadata address
+// is refused, which the plain client before it followed. Unmarked work (a
+// peer's) and a turn for a person outside gohort keep to public addresses.
+func TestAPageReadReachesThisNetworkButNeverMetadata(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/hop" {
+			http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		w.Write([]byte("an internal page"))
+	}))
+	defer srv.Close()
+	if text, _, err := fetchArticleInternal(pipelineFetch(), srv.URL+"/page", 0); err != nil || !strings.Contains(text, "internal page") {
+		t.Errorf("a page on this network: %q %v", text, err)
+	}
+	if _, _, err := fetchArticleInternal(pipelineFetch(), srv.URL+"/hop", 0); err == nil || !strings.Contains(err.Error(), "metadata") {
+		t.Errorf("a redirect to the metadata address: %v", err)
+	}
+	if _, _, err := fetchArticleInternal(pipelineFetch(), "http://169.254.169.254/latest/", 0); err == nil || !strings.Contains(err.Error(), "metadata") {
+		t.Errorf("the metadata address itself: %v", err)
+	}
+	if _, _, err := fetchArticleInternal(context.Background(), srv.URL+"/page", 0); err == nil {
+		t.Error("unmarked work read a page on this network")
+	}
+	if _, err := (&FetchURLTool{}).runImpl(map[string]any{"url": srv.URL + "/page"}, &ToolSession{Username: "outside:key1:pat"}); err == nil || !strings.Contains(err.Error(), "non-public") {
+		t.Errorf("a turn for a person outside gohort: %v", err)
 	}
 }

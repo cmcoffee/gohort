@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cmcoffee/gohort/core/netgate"
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 )
 
 // ChangeOp is what an authoring write does to its item, for
@@ -983,6 +984,18 @@ const outsidePartyPrefix = "outside:"
 // there the address is a stranger's to choose (core/sharing.go).
 func (s *ToolSession) ForOutsideParty() bool {
 	return s != nil && strings.HasPrefix(strings.TrimSpace(s.Username), outsidePartyPrefix)
+}
+
+// FetchContext is the session's context, marked to let what it fetches reach
+// this network as well as the internet (sourcehooks.WithNetworkReach), unless
+// the turn is for a person outside gohort: theirs keeps to public addresses,
+// like a peer's request, which carries no mark.
+func (s *ToolSession) FetchContext() context.Context {
+	ctx := s.Context()
+	if s.ForOutsideParty() {
+		return ctx
+	}
+	return sourcehooks.WithNetworkReach(ctx)
 }
 
 // ContextWithSandboxUser is ContextWithSandboxCaller for a caller that knows

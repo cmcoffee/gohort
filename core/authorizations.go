@@ -872,10 +872,8 @@ func SiteFromInput(in string) (host, why string) {
 	switch {
 	case host == "" || strings.ContainsAny(host, " *"):
 		return "", "name one site, like hooks.example.com"
-	case !strings.Contains(host, ".") && net.ParseIP(host) == nil:
-		return "", host + " is not a public site: a site needs a domain, like hooks.example.com"
-	case IsNonPublicHost(host):
-		return "", host + " is a private address, which nothing here sends to without an API credential naming it"
+	case hostRefusedFor(host, false):
+		return "", host + " is a cloud metadata address, which nothing here sends to"
 	}
 	return host, ""
 }
@@ -1219,7 +1217,7 @@ func (l packageSourceList) List(db Database) []packageSource {
 }
 
 // Add puts host on the list: a removed built-in comes back, anything else is
-// recorded as added. host must already be a public site (SiteFromInput).
+// recorded as added. host must already be a site (SiteFromInput).
 func (l packageSourceList) Add(db Database, host string) error {
 	host = packageSourceHost(host)
 	if db == nil || host == "" {
