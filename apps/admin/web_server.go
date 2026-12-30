@@ -131,7 +131,7 @@ func webServerSection() ui.Section {
 					Help: "How many apps may run a job at the same time; the rest wait their turn. Applies on restart."},
 				{Field: "trusted_proxies", Label: "Trusted proxies", Type: "text",
 					Placeholder: "addresses or ranges",
-					Help:        "Reverse proxies whose forwarding headers are believed, as addresses or ranges, comma-separated. This machine is always trusted. Applies at once."},
+					Help:        "Reverse proxies whose forwarding headers are believed, as addresses or ranges, comma-separated. This machine is always trusted. Each must add the client address to X-Forwarded-For (nginx: $proxy_add_x_forwarded_for) or set it: one that passes the client's own header on lets the client pick its address. Applies at once."},
 				{Field: "admin_allowed_ips", Label: "Admin addresses", Type: "text",
 					Placeholder: "addresses or ranges; blank for any",
 					Help:        "Addresses or ranges allowed to reach the admin pages, comma-separated. Blank allows any signed-in administrator. Applies at once."},

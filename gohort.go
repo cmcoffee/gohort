@@ -13,6 +13,7 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -585,6 +586,9 @@ func main() {
 			return global.cfg.Get(cfgWebSection, "trusted_proxies")
 		}
 		warnBadAddressLists(loadWebString("admin_allowed_ips", ""), global.cfg.Get(cfgWebSection, "trusted_proxies"))
+		netgate.UnforwardedProxyFunc = func(proxy net.IP) {
+			Warn("A request from %s, a proxy in trusted_proxies, named no client (no X-Forwarded-For or X-Real-IP): every client behind it reads as %s, for the login lockout and for admin_allowed_ips. Have the proxy add the client address (nginx: proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for).", proxy, proxy)
+		}
 
 		ollama_proxy.StartOllamaServer(OllamaProxyPortFunc())
 		wireSelfUpdate()

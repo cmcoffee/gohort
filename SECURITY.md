@@ -192,6 +192,12 @@ Before gohort faces anything wider than localhost:
   every client looks like the proxy: one address for the login lockout, so guesses at many
   accounts lock everyone out, one address for `admin_allowed_ips`, and the session cookie loses
   Secure.
+  A believed proxy must append the address it saw to `X-Forwarded-For` (nginx's
+  `$proxy_add_x_forwarded_for`) or set the header itself. One that passes on the header the
+  client sent lets the client choose its own address, and gohort cannot tell. One that sends
+  no header makes every client the proxy: on this machine that is `127.0.0.1`, so with
+  `127.0.0.1` in `admin_allowed_ips` every visitor passes it. A listed proxy that sends none
+  is logged once, as a warning.
   The machine itself is a trusted zone for addresses: anything running on it can name any
   client address in `X-Forwarded-For`. It still has to sign in like anyone else; an address
   only decides the logs, the per-address lockout and `admin_allowed_ips`, and the per-account

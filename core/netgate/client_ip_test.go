@@ -5,6 +5,8 @@ package netgate
 // write themselves.
 
 import (
+	"net"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 )
@@ -62,5 +64,35 @@ func TestTheClientAddressUnderAProxyListNotYetSaved(t *testing.T) {
 	ip := ClientIPTrusting(r, "10.0.0.5")
 	if !AddressListAllows("", ip) || !AddressListAllows("198.51.100.0/24", ip) || AddressListAllows("192.168.1.0/24", ip) {
 		t.Error("an admin list read wrong")
+	}
+}
+
+// A listed proxy whose request names no client is warned about once; a
+// proxy that forwards, loopback (an SSH tunnel), and an unlisted peer are
+// not.
+func TestAListedProxyThatForwardsNoClientIsWarnedAboutOnce(t *testing.T) {
+	prevList, prevWarn := TrustedProxiesFunc, UnforwardedProxyFunc
+	t.Cleanup(func() { TrustedProxiesFunc, UnforwardedProxyFunc = prevList, prevWarn })
+	TrustedProxiesFunc = func() string { return "198.51.100.7" }
+	var warned []string
+	UnforwardedProxyFunc = func(ip net.IP) { warned = append(warned, ip.String()) }
+	req := func(remote, xff string) *http.Request {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = remote
+		if xff != "" {
+			r.Header.Set("X-Forwarded-For", xff)
+		}
+		return r
+	}
+	ClientIP(req("198.51.100.7:4000", "203.0.113.5"))
+	ClientIP(req("127.0.0.1:4000", ""))
+	ClientIP(req("203.0.113.9:4000", ""))
+	if len(warned) != 0 {
+		t.Fatalf("warned about a proxy that forwards, a tunnel or an unlisted peer: %v", warned)
+	}
+	ClientIP(req("198.51.100.7:4000", ""))
+	ClientIP(req("198.51.100.7:4001", ""))
+	if len(warned) != 1 || warned[0] != "198.51.100.7" {
+		t.Errorf("the listed proxy that names no client: %v", warned)
 	}
 }

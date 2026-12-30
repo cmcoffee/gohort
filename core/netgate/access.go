@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 )
 
 // LoadAdminAllowedIPsFunc returns a comma-separated list of CIDR
@@ -168,7 +169,31 @@ func trustedProxy(ip net.IP) bool {
 // the address it saw to the RIGHT of whatever the client sent, so the client
 // is the rightmost hop that is not itself a trusted proxy.
 func ClientIP(r *http.Request) net.IP {
+	noteUnforwarded(r)
 	return clientIP(r, trustedProxy)
+}
+
+// UnforwardedProxyFunc is told, once per address, of a listed proxy
+// (trusted_proxies) whose request carried neither X-Forwarded-For nor
+// X-Real-IP: every client behind it reads as the proxy, one address for the
+// login lockout and for admin_allowed_ips. Set by core to log a warning.
+// Loopback is left out: an SSH tunnel to this machine sends no header
+// either, and is not a proxy.
+var UnforwardedProxyFunc func(proxy net.IP)
+
+var unforwardedSeen sync.Map
+
+func noteUnforwarded(r *http.Request) {
+	if UnforwardedProxyFunc == nil || r == nil || r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("X-Real-IP") != "" {
+		return
+	}
+	peer := directPeerIP(r)
+	if peer == nil || peer.IsLoopback() || !trustedProxy(peer) {
+		return
+	}
+	if _, seen := unforwardedSeen.LoadOrStore(peer.String(), true); !seen {
+		UnforwardedProxyFunc(peer)
+	}
 }
 
 // ClientIPTrusting is ClientIP as it would read with proxies (a
