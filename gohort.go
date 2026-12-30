@@ -23,6 +23,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/accountname"
 	"github.com/cmcoffee/gohort/core/netgate"
+	"github.com/cmcoffee/gohort/core/sandbox"
 	"github.com/cmcoffee/gohort/core/service"
 	"github.com/cmcoffee/gohort/core/tlsconf"
 
@@ -586,6 +587,7 @@ func main() {
 			return global.cfg.Get(cfgWebSection, "trusted_proxies")
 		}
 		warnBadAddressLists(loadWebString("admin_allowed_ips", ""), global.cfg.Get(cfgWebSection, "trusted_proxies"))
+		sandbox.WarnIfUnconfined()
 		netgate.UnforwardedProxyFunc = func(proxy net.IP) {
 			Warn("A request from %s, a proxy in trusted_proxies, named no client (no X-Forwarded-For or X-Real-IP): every client behind it reads as %s, for the login lockout and for admin_allowed_ips. Have the proxy add the client address (nginx: proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for).", proxy, proxy)
 		}

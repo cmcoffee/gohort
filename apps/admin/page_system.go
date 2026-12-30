@@ -55,6 +55,7 @@ func (a *AdminApp) systemSections() []ui.Section {
 					// the rows above answer only the first.
 					{Label: "Resource limits per command", Field: "sandbox_limits"},
 					{Label: "Sandbox note", Field: "sandbox_advice"},
+					{Label: "Unconfined commands reach", Field: "sandbox_exposure"},
 				},
 			},
 		},

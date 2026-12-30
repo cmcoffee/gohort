@@ -99,14 +99,17 @@ func (a *AdminApp) handleStatus(c *jsonapi.Call) (any, error) {
 		// namespace can still fill the disk or pin a core — so the ceiling
 		// gets its own row rather than living only in an env var nobody can
 		// see from here.
-		"sandbox_limits":  sandbox.LimitSummary,
-		"sandbox_advice":  sandbox.Advice,
-		"tls_enabled":     TLSEnabled(),
-		"tls_self_signed": TLSSelfSignedEnabled(),
-		"auth_enabled":    AuthHasUsers(a.db),
-		"user_count":      len(AuthListUsers(a.db)),
-		"active_sessions": len(AllLiveSessions()),
-		"allow_signup":    allow_signup,
+		"sandbox_limits": sandbox.LimitSummary,
+		"sandbox_advice": sandbox.Advice,
+		// What an unconfined command reaches, named, while the bypass lets
+		// one run on a host that cannot confine.
+		"sandbox_exposure": sandbox.Exposure,
+		"tls_enabled":      TLSEnabled(),
+		"tls_self_signed":  TLSSelfSignedEnabled(),
+		"auth_enabled":     AuthHasUsers(a.db),
+		"user_count":       len(AuthListUsers(a.db)),
+		"active_sessions":  len(AllLiveSessions()),
+		"allow_signup":     allow_signup,
 	}
 	// A scheduled pass that gave up overnight (the vector repair with the
 	// embedder down) said so only in the server log. Its last run is kept now,

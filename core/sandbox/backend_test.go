@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -369,5 +370,37 @@ func TestBypassIsReportedToTheOperator(t *testing.T) {
 		if got := GetSandboxStatus().Bypass; got != want {
 			t.Errorf("GOHORT_ALLOW_UNSANDBOXED=%q reported as %q, want %q", env, got, want)
 		}
+	}
+}
+
+// On a host that cannot confine, a bypass that lets commands run anyway is
+// reported with what they reach, named (the home folder, the keys there),
+// and "on" is told to step down to "admin". With the bypass off nothing runs,
+// so there is nothing to name.
+func TestAnUnconfinedHostNamesWhatItsCommandsReach(t *testing.T) {
+	restoreEnv(t, "GOHORT_SANDBOX_REQUIRED", "GOHORT_ALLOW_UNSANDBOXED", "HOME")
+	activeSandbox()
+	prev := sandboxActive
+	sandboxActive = noSandbox{}
+	t.Cleanup(func() { sandboxActive = prev })
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".ssh"), 0o700)
+	os.Setenv("HOME", home)
+
+	os.Setenv("GOHORT_ALLOW_UNSANDBOXED", "on")
+	st := GetSandboxStatus()
+	if !strings.Contains(st.Exposure, home) || !strings.Contains(st.Exposure, filepath.Join(home, ".ssh")) {
+		t.Errorf("exposure under on: %q", st.Exposure)
+	}
+	if !strings.Contains(st.Advice, "Set it to admin instead") {
+		t.Errorf("advice under on: %q", st.Advice)
+	}
+	os.Setenv("GOHORT_ALLOW_UNSANDBOXED", "admin")
+	if st := GetSandboxStatus(); st.Exposure == "" || strings.Contains(st.Advice, "Set it to admin instead") {
+		t.Errorf("under admin: exposure %q, advice %q", st.Exposure, st.Advice)
+	}
+	os.Setenv("GOHORT_ALLOW_UNSANDBOXED", "off")
+	if st := GetSandboxStatus(); st.Exposure != "" {
+		t.Errorf("under off nothing runs, yet exposure reads %q", st.Exposure)
 	}
 }

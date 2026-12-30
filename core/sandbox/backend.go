@@ -30,6 +30,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -440,6 +441,11 @@ type SandboxStatus struct {
 	// — and the difference was discoverable only by having a run refused.
 	ScopesReads bool   `json:"scopes_reads"`
 	Advice      string `json:"advice"` // what to do about it, or "" when confined
+	// Exposure is what an unconfined command can reach, named concretely,
+	// while this host cannot confine and the bypass lets something run
+	// anyway; "" otherwise. "Full permissions" is a phrase a reader nods at;
+	// the home folder, the SSH keys and the cloud credentials are not.
+	Exposure string `json:"exposure,omitempty"`
 	// Limits is what a confined command may CONSUME, which is a separate
 	// question from what it may reach and was unanswerable until limits.go.
 	// Reported alongside the backend because "confined: true" reads as a
@@ -472,8 +478,54 @@ func GetSandboxStatus() SandboxStatus {
 	st.LimitSummary = st.Limits.Summary()
 	if !st.Confined {
 		st.Advice = unsandboxedAdvice()
+		if policy != BypassOff {
+			st.Exposure = unsandboxedExposure()
+		}
+		if policy == BypassOn {
+			st.Advice = preferAdminBypass + " " + st.Advice
+		}
 	}
 	return st
+}
+
+// preferAdminBypass is the step down from "on" an operator who cannot
+// confine can still take.
+const preferAdminBypass = "GOHORT_ALLOW_UNSANDBOXED=on lets every agent's commands run unconfined. " +
+	"Set it to admin instead: an administrator's own runs still go, and every other run is refused."
+
+// unsandboxedExposure names what a command run unconfined can read and
+// change: everything this account can, starting with what an attacker
+// would go for first.
+func unsandboxedExposure() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "Commands run unconfined with this account's full permissions: every file it can read or change."
+	}
+	var named []string
+	for _, rel := range []string{".ssh", ".aws/credentials", ".config/gcloud", ".kube/config", ".docker/config.json", ".netrc", ".gitconfig"} {
+		if _, err := os.Lstat(filepath.Join(home, rel)); err == nil {
+			named = append(named, filepath.Join(home, rel))
+		}
+	}
+	msg := "Commands run unconfined as this account: they can read, change and send out every file it can, its home folder " + home
+	if len(named) > 0 {
+		msg += " included, among them " + strings.Join(named, ", ")
+	}
+	return msg + ", and gohort's own data folder and keys."
+}
+
+// WarnIfUnconfined logs, at start-up, that this host cannot confine and the
+// bypass lets commands run anyway, naming what they reach. Every start, not
+// only the first shell call: a warning issued once, days into a run, has
+// scrolled away by the time anyone reads the log.
+func WarnIfUnconfined() {
+	st := GetSandboxStatus()
+	if st.Confined || st.Exposure == "" {
+		return
+	}
+	nfo.Log("[sandbox] WARNING: no OS sandbox on this host (%s), and GOHORT_ALLOW_UNSANDBOXED=%s lets %s run unconfined. %s %s",
+		runtime.GOOS, st.Bypass, map[string]string{"admin": "an administrator's own commands", "on": "every agent's commands"}[st.Bypass],
+		st.Exposure, st.Advice)
 }
 
 // unsandboxedAdvice is the platform-appropriate next step for an operator whose
@@ -489,7 +541,8 @@ func unsandboxedAdvice() string { return unsandboxedAdviceFor(runtime.GOOS) }
 // alone would leave the one message that matters most verified by nothing but a
 // cross-compile — which proves it parses, not that it says anything useful.
 func unsandboxedAdviceFor(goos string) string {
-	const optOut = " Or set GOHORT_ALLOW_UNSANDBOXED=1 to accept that shell tools run at this account's full privilege."
+	const optOut = " Or set GOHORT_ALLOW_UNSANDBOXED=admin to accept that an administrator's own shell tools run at this account's full privilege" +
+		" (=on extends that to every agent's, which is rarely what you want)."
 	// Named on every platform because it is the one remedy that does not depend
 	// on which one you are reading this from.
 	const container = " A container runtime also works: install podman (rootless) and set GOHORT_SANDBOX_BACKEND=podman."
@@ -542,7 +595,7 @@ func warnRefusing(what string) {
 func warnUnsandboxed(what string) {
 	sandboxWarnOnce.Do(func() {
 		nfo.Log("[sandbox] WARNING: no OS sandbox on this host (%s) and unsandboxed execution was explicitly permitted "+
-			"(GOHORT_ALLOW_UNSANDBOXED): %s run with this account's full permissions. %s",
-			runtime.GOOS, what, unsandboxedAdvice())
+			"(GOHORT_ALLOW_UNSANDBOXED): %s run with this account's full permissions. %s %s",
+			runtime.GOOS, what, unsandboxedExposure(), unsandboxedAdvice())
 	})
 }

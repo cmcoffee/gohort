@@ -45,6 +45,9 @@ func Doctor() (string, bool) {
 		false: "running",
 	}[st.Refusing])
 	fmt.Fprintf(&b, "  limits         %s\n", st.LimitSummary)
+	if st.Exposure != "" {
+		fmt.Fprintf(&b, "  exposure       %s\n", st.Exposure)
+	}
 
 	fmt.Fprintf(&b, "\nHost\n")
 	fmt.Fprintf(&b, "  platform       %s/%s\n", runtime.GOOS, runtime.GOARCH)
