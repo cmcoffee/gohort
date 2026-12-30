@@ -2309,6 +2309,20 @@ func (h *SandboxHook) handleFetchVia(conn net.Conn, params map[string]interface{
 		writeHookError(conn, fmt.Sprintf("fetch_via credential %q not granted to this tool, add \"fetch_via:%s\" to hook_capabilities", credName, credName))
 		return
 	}
+	url, _ := params["url"].(string)
+	url = strings.TrimSpace(url)
+	if url == "" {
+		writeHookError(conn, "fetch_via requires url")
+		return
+	}
+	// A raw key handed to this run (secret:) goes only to its own service,
+	// as with fetch: through another credential it would go to that one's
+	// host, in a header or the body the script wrote. Checked before the
+	// credential is looked up, so nothing is sent.
+	if why := h.keyLeaving(url, params); why != "" {
+		writeHookError(conn, why)
+		return
+	}
 	if mapped, err := h.Sess.aliasedCredential(credName); err != nil {
 		writeHookError(conn, err.Error())
 		return
@@ -2322,12 +2336,6 @@ func (h *SandboxHook) handleFetchVia(conn net.Conn, params map[string]interface{
 	if err := Secure().EnforceSecuredBindingFor(h.Sess, credName, h.ToolName); err != nil {
 		Log("[hook/fetch_via] binding refused credential=%q tool=%q: %v", credName, h.ToolName, err)
 		writeHookError(conn, err.Error())
-		return
-	}
-	url, _ := params["url"].(string)
-	url = strings.TrimSpace(url)
-	if url == "" {
-		writeHookError(conn, "fetch_via requires url")
 		return
 	}
 	method := "GET"
