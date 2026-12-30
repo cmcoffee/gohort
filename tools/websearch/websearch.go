@@ -29,6 +29,7 @@ import (
 	"github.com/cmcoffee/gohort/core/textutil"
 	"github.com/cmcoffee/gohort/tools/browser"
 	"github.com/cmcoffee/snugforge/apiclient"
+	"github.com/cmcoffee/snugforge/iotimeout"
 	readability "github.com/go-shiori/go-readability"
 )
 
@@ -1384,6 +1385,15 @@ func FetchArticle(target_url string, max_chars int) (string, error) {
 // browse_page that fetch_url does. Both call sites here and in
 // core/sandbox_hook.go consult ShouldAutoBrowseURL directly.
 
+// pageReadStall is how long a page read may go without a byte before it is
+// given up, and pageReadLimit the most the whole read may take. A server that
+// sends its headers and then nothing would otherwise hold fetch_url for the
+// rest of the turn: the turn's context has no deadline of its own.
+var (
+	pageReadStall = 10 * time.Second
+	pageReadLimit = 60 * time.Second
+)
+
 func fetchArticleInternal(ctx context.Context, target_url string, max_chars int) (string, SourceMeta, error) {
 	var meta SourceMeta
 	if target_url == "" {
@@ -1428,7 +1438,9 @@ func fetchArticleInternal(ctx context.Context, target_url string, max_chars int)
 	tr := client.Transport.(*http.Transport)
 	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	tr.TLSHandshakeTimeout, tr.ResponseHeaderTimeout = 5*time.Second, 10*time.Second
-	req, err := http.NewRequestWithContext(ctx, "GET", target_url, nil)
+	readCtx, cancel := context.WithTimeout(ctx, pageReadLimit)
+	defer cancel()
+	req, err := http.NewRequestWithContext(readCtx, "GET", target_url, nil)
 	if err != nil {
 		return "", meta, fmt.Errorf("creating request: %w", err)
 	}
@@ -1454,7 +1466,11 @@ func fetchArticleInternal(ctx context.Context, target_url string, max_chars int)
 		max_read = 2 * 1024 * 1024
 	}
 
-	limited := io.LimitReader(resp.Body, max_read)
+	// A stall of pageReadStall ends the read (iotimeout), as the client this
+	// replaced did; readCtx bounds the whole of it.
+	stalled := iotimeout.NewReadCloser(resp.Body, pageReadStall)
+	defer stalled.Close()
+	limited := io.LimitReader(stalled, max_read)
 	body, err := io.ReadAll(limited)
 	if err != nil {
 		return "", meta, fmt.Errorf("reading body: %w", err)

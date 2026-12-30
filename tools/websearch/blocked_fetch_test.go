@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 )
@@ -112,5 +113,57 @@ func TestAPageReadReachesThisNetworkButNeverMetadata(t *testing.T) {
 	}
 	if _, err := (&FetchURLTool{}).runImpl(map[string]any{"url": srv.URL + "/page"}, &ToolSession{Username: "outside:key1:pat"}); err == nil || !strings.Contains(err.Error(), "non-public") {
 		t.Errorf("a turn for a person outside gohort: %v", err)
+	}
+}
+
+// A page whose server sends its headers and then nothing is given up after
+// the stall limit, not waited on for the rest of the turn.
+func TestAStalledPageReadIsGivenUp(t *testing.T) {
+	prevStall, prevLimit := pageReadStall, pageReadLimit
+	pageReadStall, pageReadLimit = 200*time.Millisecond, 30*time.Second
+	t.Cleanup(func() { pageReadStall, pageReadLimit = prevStall, prevLimit })
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("<html><body>the start"))
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	start := time.Now()
+	_, _, err := fetchArticleInternal(pipelineFetch(), srv.URL+"/page", 0)
+	// Ended by the stall, long before the overall limit.
+	if took := time.Since(start); err == nil || took > 5*time.Second {
+		t.Errorf("a stalled read: %v after %s", err, took)
+	}
+
+	// A page that trickles a byte at a time, never stalling, still ends at
+	// the overall limit.
+	pageReadStall = time.Second
+	pageReadLimit = 500 * time.Millisecond
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		for {
+			if _, err := w.Write([]byte("x")); err != nil {
+				return
+			}
+			w.(http.Flusher).Flush()
+			select {
+			case <-time.After(50 * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
+		}
+	}))
+	defer slow.Close()
+	start = time.Now()
+	_, _, err = fetchArticleInternal(pipelineFetch(), slow.URL+"/page", 0)
+	if took := time.Since(start); err == nil || took > 5*time.Second {
+		t.Errorf("a trickling read: %v after %s", err, took)
 	}
 }
