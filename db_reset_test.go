@@ -238,3 +238,26 @@ func TestCipherProgressSaysHowFarAndEnds(t *testing.T) {
 	quiet.tick(kvlite.UpgradeProgress{Tables: 2, TablesDone: 2})
 	quiet.finish(0, nil)
 }
+
+// A [database] lock that is neither portable nor machine reads as portable,
+// and says so at startup instead of nothing: a misspelt "machine" otherwise
+// leaves the database opening wherever its ini goes.
+func TestAnUnknownLockModeIsWarnedAbout(t *testing.T) {
+	for body, warns := range map[string]bool{
+		"[web]\naddr = :8181\n":         false,
+		"[database]\nlock = portable\n": false,
+		"[database]\nlock = Machine\n":  false,
+		"[database]\nlock = machnie\n":  true,
+	} {
+		store, path := iniWith(t, body)
+		w := lockModeWarning(store)
+		if (w != "") != warns || (warns && !strings.Contains(w, "machnie")) {
+			t.Errorf("%q: warning %q", body, w)
+		}
+		if warns {
+			if plan, _ := planPadlocks(store, path, fakeID, fakeMAC); plan.mode != "portable" {
+				t.Errorf("%q: read as %s, not portable", body, plan.mode)
+			}
+		}
+	}
+}

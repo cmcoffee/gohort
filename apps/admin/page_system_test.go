@@ -1,10 +1,12 @@
 package admin
 
 import (
+	"strings"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/ui"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 // Sign-in shows three of the Tuning tab's knobs by key. A key that stops being
@@ -122,6 +124,39 @@ func TestSystemStatusSaysWhatItCounts(t *testing.T) {
 	for field, want := range map[string]string{"auth_enabled": "Sign-in required", "active_sessions": "Running now"} {
 		if got[field] != want {
 			t.Errorf("%s is labelled %q, want %q", field, got[field], want)
+		}
+	}
+}
+
+// Two openings that otherwise show only on their own settings are on the
+// status panel: admin pages any address may reach, and features every person
+// may use, a feature not set yet included (it reads as Everyone).
+func TestSystemStatusNamesWhatIsOpen(t *testing.T) {
+	if v, st := adminAddressesRow("  "); st != "warn" || !strings.Contains(v, "Any address") {
+		t.Errorf("a blank admin list: %q %q", v, st)
+	}
+	if v, st := adminAddressesRow("10.0.0.0/24"); st != "ok" || !strings.Contains(v, "10.0.0.0/24") {
+		t.Errorf("a set admin list: %q %q", v, st)
+	}
+
+	// API keys is core's own feature, registered for every build: one made
+	// here would be in every other test's Feature Access list.
+	a := &AdminApp{db: &DBase{Store: kvlite.MemStore()}}
+	if v, st := a.featuresOpenRow(); st != "warn" || !strings.Contains(v, "API keys") {
+		t.Errorf("a feature not set yet: %q %q", v, st)
+	}
+	SetFeatureAllowedUsers(a.db, "api_keys", []string{"alice"})
+	if v, _ := a.featuresOpenRow(); strings.Contains(v, "API keys") {
+		t.Errorf("a feature limited to a list still named: %q", v)
+	}
+	dp := a.systemSections()[0].Body.(ui.DisplayPanel)
+	fields := map[string]string{}
+	for _, p := range dp.Pairs {
+		fields[p.Field] = p.StatusField
+	}
+	for f, st := range map[string]string{"admin_addresses": "admin_addresses_status", "features_open": "features_open_status"} {
+		if fields[f] != st {
+			t.Errorf("%s is not on the panel with its status (%q)", f, fields[f])
 		}
 	}
 }

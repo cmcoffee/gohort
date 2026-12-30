@@ -13,6 +13,7 @@ import (
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/look"
 	"github.com/cmcoffee/gohort/core/modelaccess"
+	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/gohort/core/ui"
 )
 
@@ -122,7 +123,40 @@ func (a *AdminApp) handleStatus(c *jsonapi.Call) (any, error) {
 	status["script_python"], status["script_python_status"] = scriptPythonLine(deps.ChosenPython())
 	status["background_status"] = map[bool]string{true: "ok", false: "bad"}[len(failed) == 0]
 	status["system_one"], status["system_one_status"] = systemOneStatusRow()
+	// Two openings that otherwise show only on their own settings: admin
+	// pages any address may reach, and features every person may use.
+	adminList := ""
+	if netgate.LoadAdminAllowedIPsFunc != nil {
+		adminList = netgate.LoadAdminAllowedIPsFunc()
+	}
+	status["admin_addresses"], status["admin_addresses_status"] = adminAddressesRow(adminList)
+	status["features_open"], status["features_open_status"] = a.featuresOpenRow()
 	return status, nil
+}
+
+// adminAddressesRow says who may reach the admin pages: any address when the
+// list is blank (a warning, not a fault: it is the default), else the list.
+func adminAddressesRow(list string) (string, string) {
+	if list = strings.TrimSpace(list); list == "" {
+		return "Any address: Admin addresses is blank (Overview > Web Server)", "warn"
+	}
+	return "Only " + list, "ok"
+}
+
+// featuresOpenRow names each shareable feature every person may use as it
+// reads now, a feature not set yet included: those read as Everyone so their
+// arrival locked nobody out, and are seen otherwise only on Feature Access.
+func (a *AdminApp) featuresOpenRow() (string, string) {
+	var open []string
+	for _, f := range ShareableFeatures() {
+		if LoadFeaturePolicy(a.db, f.Key).Everyone() {
+			open = append(open, f.Label)
+		}
+	}
+	if len(open) == 0 {
+		return "None: each is limited to the people and teams on its list", "ok"
+	}
+	return strings.Join(open, ", ") + " (Feature Access)", "warn"
 }
 
 func (a *AdminApp) handleGetSettings(c *jsonapi.Call) (any, error) {

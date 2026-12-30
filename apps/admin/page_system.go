@@ -32,6 +32,8 @@ func (a *AdminApp) systemSections() []ui.Section {
 					// sessions" read as signed-in people, so 0 looked wrong.
 					{Label: "Running now", Field: "active_sessions"},
 					{Label: "Public signup", Field: "allow_signup"},
+					{Label: "Admin pages reachable from", Field: "admin_addresses", StatusField: "admin_addresses_status"},
+					{Label: "Features open to everyone", Field: "features_open", StatusField: "features_open_status"},
 					// What is confining LLM-issued shell commands on this
 					// host. Sits in System Status rather than behind a
 					// tools page because when it reads "none" it applies

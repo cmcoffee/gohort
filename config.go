@@ -1462,12 +1462,29 @@ var (
 func currentPadlocks() padlockPlan {
 	padlockOnce.Do(func() {
 		var note string
+		if w := lockModeWarning(&global.cfg); w != "" {
+			Warn("%s", w)
+		}
 		padlocks, note = planPadlocks(&global.cfg, cfgFilePath(), machineid.ID, get_mac_addr())
 		if note != "" {
 			Notice("%s", note)
 		}
 	})
 	return padlocks
+}
+
+// lockModeWarning says when [database] lock is neither portable nor machine.
+// Anything else reads as portable, the default, and said nothing: a "machnie"
+// meant to keep the database to this machine left it opening anywhere its
+// gohort.ini goes. Not refused: refusing to start over a word would leave a
+// working database unopened, and portable is what it has been running as.
+func lockModeWarning(store *ConfigStore) string {
+	switch lock := strings.ToLower(strings.TrimSpace(store.Get("database", "lock"))); lock {
+	case "", "portable", "machine":
+		return ""
+	default:
+		return fmt.Sprintf("lock = %q under [database] in gohort.ini is neither portable nor machine, so it reads as portable: the database padlock is kept in gohort.ini and the data opens wherever that file goes. Set it to machine if it was meant to open only on this machine, or portable to silence this.", lock)
+	}
 }
 
 // planPadlocks decides the padlock from the [database] lock setting.
