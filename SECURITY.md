@@ -153,6 +153,15 @@ take it. What gohort checks:
   address and nothing in it overrides the method. MCP servers are outside that switch:
   every MCP request is a POST, reads included, so it is the server's tools whose names
   suggest a change that ask in the chat instead.
+- **git's fetch from the sandbox reads, so it is not asked about**, but its request goes
+  out, so it is held to what git sends: a ref listing, and a POST to `git-upload-pack` whose
+  body is git's own request lines (protocol v0/v1 or v2, gzip unpacked to at most 2 MiB, at
+  most 4,096 `have` lines). A site set to Never is refused, an app check sends no fetch, and
+  a push is refused by name. **What remains:** a request git could send still carries a
+  little chosen data to any public host: object ids (20 or 32 bytes each in `want` and `have`
+  lines, up to some tens of KB a request), a few short tokens (ref names, a filter, the
+  agent string) and the URL's path. Blocking a site with Never is the way to stop it
+  reaching one.
 - **Raw sockets** are closed to shell tools by default (`tune_shell_network_closed`). A tool
   that declares `raw_network` asks before it runs in a chat; attaching it to an agent is the
   approval for unattended runs.

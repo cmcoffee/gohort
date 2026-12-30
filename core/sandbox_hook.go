@@ -51,6 +51,7 @@ import (
 	"time"
 
 	"github.com/cmcoffee/gohort/core/deps"
+	"github.com/cmcoffee/gohort/core/outbound"
 	"github.com/cmcoffee/gohort/core/safefile"
 	"github.com/cmcoffee/gohort/core/sandbox"
 	"github.com/cmcoffee/snugforge/iotimeout"
@@ -973,14 +974,23 @@ func (h *SandboxHook) handleStoreSpace(conn net.Conn, params map[string]interfac
 
 // --- method handlers ---
 
-// The git relay's bounds. A request is git's want/have negotiation, small
-// unless a fetch is very far behind; a reply can be a whole repository's
-// pack, so it streams, and stops at the cap rather than filling the disk.
+// The git relay's bounds. A request is git's want/have negotiation, held to
+// what a fetch sends (sandbox.UploadPackRequest, which explains the number:
+// 2 MiB unpacked, some 40,000 refs); the most read off the wire is the same,
+// since git gzips only to make it smaller. A reply can be a whole
+// repository's pack, so it streams, and stops at the cap rather than
+// filling the disk.
 const (
-	gitRelayMaxRequest  = 64 << 20
+	gitRelayMaxRequest  = sandbox.UploadPackMaxRequest
 	gitRelayMaxResponse = 1 << 30
 	gitRelayTimeout     = 30 * time.Minute
+	// relayPlainMaxBody bounds a plain-http request's body, which is read
+	// whole to look for a handed-out key before it is sent.
+	relayPlainMaxBody = 16 << 20
 )
+
+// gitCheckRunRefusal answers git's fetch request from an app check's run.
+const gitCheckRunRefusal = "NOT SENT: this is an app check, which sends nothing outward, and git's fetch sends a request body. Check what the app does with a repository instead, or clone by hand."
 
 // gitRelayHeaders are the request headers git's smart HTTP needs passed on.
 // Nothing else crosses: in particular no Authorization, which a credential
@@ -1131,10 +1141,33 @@ func (h *SandboxHook) relayGit(conn net.Conn, req *http.Request) {
 		fail(http.StatusForbidden, why)
 		return
 	}
+	// A fetch reads, so nobody is asked and no trust is needed; but its
+	// request goes out, so a site set to Never is refused, and an app
+	// check, which sends nothing outward, sends no fetch request.
+	if req.Method == http.MethodPost && h.Sess.CheckRun {
+		fail(http.StatusForbidden, gitCheckRunRefusal)
+		return
+	}
+	if why, blocked := (OutboundWrite{Method: "GIT " + req.Method, URL: rawURL, Host: writeHostOf(rawURL), Owner: h.Sess.Username, Actor: outbound.ActorOf(h.Sess.Context())}).Blocked(); blocked {
+		fail(http.StatusForbidden, why)
+		return
+	}
 	// ReadRequest has already undone a chunked upload.
 	body, err := io.ReadAll(io.LimitReader(req.Body, gitRelayMaxRequest+1))
 	if err != nil || len(body) > gitRelayMaxRequest {
 		fail(http.StatusRequestEntityTooLarge, fmt.Sprintf("git: a request over %s is more than the relay carries", HumanSize(gitRelayMaxRequest)))
+		return
+	}
+	// The body is what git's fetch sends, or it does not go.
+	plain := body
+	if req.Method == http.MethodPost {
+		var why string
+		if plain, why = sandbox.UploadPackRequest(body, req.Header.Get("Content-Encoding")); why != "" {
+			fail(http.StatusBadRequest, "git: "+why)
+			return
+		}
+	} else if len(body) > 0 {
+		fail(http.StatusBadRequest, "git: a ref listing carries no body")
 		return
 	}
 	headers := map[string]string{}
@@ -1142,6 +1175,10 @@ func (h *SandboxHook) relayGit(conn net.Conn, req *http.Request) {
 		if v := req.Header.Get(k); v != "" {
 			headers[k] = v
 		}
+	}
+	if why := h.keyLeavingHTTP(rawURL, headers, plain); why != "" {
+		fail(http.StatusForbidden, strings.Replace(why, "fetch refused", "git refused", 1))
+		return
 	}
 	var (
 		resp *http.Response
@@ -1319,6 +1356,12 @@ func (h *SandboxHook) relayPlain(conn net.Conn, req *http.Request) {
 		relayReply(conn, http.StatusForbidden, refusal)
 		return
 	}
+	// Read whole, to look for a handed-out key in it before it goes.
+	body, err := io.ReadAll(io.LimitReader(req.Body, relayPlainMaxBody+1))
+	if err != nil || len(body) > relayPlainMaxBody {
+		relayReply(conn, http.StatusRequestEntityTooLarge, fmt.Sprintf("a request body over %s is more than the proxy carries", HumanSize(relayPlainMaxBody)))
+		return
+	}
 	baseCtx, releaseConn := h.Sess.Network.DeriveCancelCtx(context.Background())
 	defer releaseConn()
 	ctx, cancel := context.WithTimeout(baseCtx, gitRelayTimeout)
@@ -1328,6 +1371,16 @@ func (h *SandboxHook) relayPlain(conn net.Conn, req *http.Request) {
 	for _, k := range []string{"Proxy-Authorization", "Proxy-Connection", "Connection", "Keep-Alive"} {
 		out.Header.Del(k)
 	}
+	sent := map[string]string{}
+	for k := range out.Header {
+		sent[k] = strings.Join(out.Header.Values(k), ", ")
+	}
+	if why := h.keyLeavingHTTP(req.URL.String(), sent, body); why != "" {
+		h.relayNote(why)
+		relayReply(conn, http.StatusForbidden, why)
+		return
+	}
+	out.Body, out.ContentLength, out.TransferEncoding = io.NopCloser(bytes.NewReader(body)), int64(len(body)), nil
 	client := NewPublicHTTPClient()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(out)
@@ -2039,6 +2092,33 @@ type handedKey struct {
 // a key that must not leave its service at all is a secured credential,
 // which no script is handed.
 func (h *SandboxHook) keyLeaving(rawURL string, params map[string]interface{}) string {
+	var sb strings.Builder
+	if hdrs, ok := params["headers"].(map[string]interface{}); ok {
+		for k, v := range hdrs {
+			sb.WriteString("\n" + k + ": " + fmt.Sprint(v))
+		}
+	}
+	if b, ok := params["body"].(string); ok {
+		sb.WriteString("\n" + b)
+	}
+	return h.keyLeavingIn(rawURL, sb.String())
+}
+
+// keyLeavingHTTP is keyLeaving for a request the relay sends (relayGit,
+// relayPlain): the URL, the headers as they go, and the body's bytes
+// (unpacked, for git).
+func (h *SandboxHook) keyLeavingHTTP(rawURL string, headers map[string]string, body []byte) string {
+	var sb strings.Builder
+	for k, v := range headers {
+		sb.WriteString("\n" + k + ": " + v)
+	}
+	sb.WriteString("\n")
+	sb.Write(body)
+	return h.keyLeavingIn(rawURL, sb.String())
+}
+
+// keyLeavingIn is keyLeaving over a request's URL and the rest of its text.
+func (h *SandboxHook) keyLeavingIn(rawURL, rest string) string {
 	if h == nil {
 		return ""
 	}
@@ -2048,17 +2128,7 @@ func (h *SandboxHook) keyLeaving(rawURL string, params map[string]interface{}) s
 	if len(keys) == 0 {
 		return ""
 	}
-	var sb strings.Builder
-	sb.WriteString(rawURL)
-	if hdrs, ok := params["headers"].(map[string]interface{}); ok {
-		for k, v := range hdrs {
-			sb.WriteString("\n" + k + ": " + fmt.Sprint(v))
-		}
-	}
-	if b, ok := params["body"].(string); ok {
-		sb.WriteString("\n" + b)
-	}
-	req := sb.String()
+	req := rawURL + rest
 	for _, k := range keys {
 		if len(k.secret) < 4 || credentialCovers(k.cred, rawURL) {
 			continue

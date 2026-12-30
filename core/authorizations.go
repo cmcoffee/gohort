@@ -1021,6 +1021,28 @@ func (sess *ToolSession) OutboundTunnelRefusal(host string) string {
 // Each list's decision is its most specific entry covering the host, a site
 // or a whole domain (siteDecision); the order above is between the lists.
 func (w OutboundWrite) Decided() (refusal string, decided bool) {
+	if refusal, blocked := w.Blocked(); blocked {
+		return refusal, true
+	}
+	if writeHostPolicy(RootDB, w.Owner, w.Host) == PolicyAllow {
+		Log("[outbound] %s %s: trusted by %s, sent", w.Method, w.Host, w.Owner)
+		return "", true
+	}
+	if AdminSites.Decision(RootDB, w.Host) == PolicyAllow {
+		Log("[outbound] %s %s: trusted by the administrator, sent", w.Method, w.Host)
+		return "", true
+	}
+	if w.Tunnel && AdminSites.PackageSources().Allowed(RootDB, w.Host) {
+		return "", true
+	}
+	return "", false
+}
+
+// Blocked is Decided's Nevers alone, the administrator's then the owner's:
+// the refusal and true when either list blocks the host. Traffic that reads
+// but carries a request body out (git's fetch, relayGit) meets these and
+// nothing else: no trust is needed for a read, and nobody is asked.
+func (w OutboundWrite) Blocked() (refusal string, blocked bool) {
 	if AdminSites.Decision(RootDB, w.Host) == PolicyBlock {
 		Log("[outbound] %s %s: blocked by the administrator, refused", w.Method, w.Host)
 		w.Record(outbound.ActionRefused, "the administrator has blocked this site")
@@ -1029,24 +1051,13 @@ func (w OutboundWrite) Decided() (refusal string, decided bool) {
 		}
 		return fmt.Sprintf("NOT SENT: the administrator has blocked sending to %s, for every user. Do not send it another way.", w.Host), true
 	}
-	switch writeHostPolicy(RootDB, w.Owner, w.Host) {
-	case PolicyAllow:
-		Log("[outbound] %s %s: trusted by %s, sent", w.Method, w.Host, w.Owner)
-		return "", true
-	case PolicyBlock:
+	if writeHostPolicy(RootDB, w.Owner, w.Host) == PolicyBlock {
 		Log("[outbound] %s %s: blocked by %s, refused", w.Method, w.Host, w.Owner)
 		w.Record(outbound.ActionRefused, "the owner has blocked this site")
 		if w.Tunnel {
 			return fmt.Sprintf("NOT CONNECTED: the owner has blocked sending to %s. Do not reach it another way.", w.Host), true
 		}
 		return fmt.Sprintf("NOT SENT: the owner has blocked sending changes to %s. Do not send it another way.", w.Host), true
-	}
-	if AdminSites.Decision(RootDB, w.Host) == PolicyAllow {
-		Log("[outbound] %s %s: trusted by the administrator, sent", w.Method, w.Host)
-		return "", true
-	}
-	if w.Tunnel && AdminSites.PackageSources().Allowed(RootDB, w.Host) {
-		return "", true
 	}
 	return "", false
 }

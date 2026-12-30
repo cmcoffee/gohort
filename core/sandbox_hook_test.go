@@ -818,3 +818,100 @@ func TestAHookRequestWithoutThisRunsTokenIsRefused(t *testing.T) {
 		t.Errorf("a hook without a token took a request without one: %s", out)
 	}
 }
+
+// relayAsk sends one raw request through h's relay and returns the reply.
+func relayAsk(h *SandboxHook, raw string) string {
+	a, b := net.Pipe()
+	go func() {
+		h.handleRelay(a, bufio.NewReader(a))
+		a.Close()
+	}()
+	go b.Write([]byte(raw))
+	out, _ := io.ReadAll(b)
+	return string(out)
+}
+
+// gitPkt frames git's request lines; "0000" and "0001" pass through.
+func gitPkt(lines ...string) string {
+	var sb strings.Builder
+	for _, l := range lines {
+		if l == "0000" || l == "0001" {
+			sb.WriteString(l)
+			continue
+		}
+		fmt.Fprintf(&sb, "%04x%s", len(l)+4, l)
+	}
+	return sb.String()
+}
+
+// The git relay sends git's fetch and nothing dressed as one: an arbitrary
+// body, a site set to Never, an app check's fetch, and a handed-out key in
+// the URL, a header or the body are each refused before anything is sent.
+// Every host here is .invalid, and each refusal comes before the dial.
+func TestTheGitRelaySendsOnlyAFetchAndNoKey(t *testing.T) {
+	outboundTestDB(t)
+	sess := &ToolSession{Username: "alice"}
+	h := &SandboxHook{Capabilities: []string{"fetch"}, RelayToken: "run-token", Sess: sess}
+	const key = "sk-test-5f2a9c71e0"
+	h.handedKeys = []handedKey{{secret: key, cred: SecureCredential{Name: "svc", BaseURL: "https://svc.invalid"}}}
+	post := func(path, body string, hdr ...string) string {
+		extra := ""
+		for i := 0; i+1 < len(hdr); i += 2 {
+			extra += hdr[i] + ": " + hdr[i+1] + "\r\n"
+		}
+		return relayAsk(h, fmt.Sprintf("POST /run-token/https/%s HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/x-git-upload-pack-request\r\n%sContent-Length: %d\r\n\r\n%s", path, extra, len(body), body))
+	}
+	const oid = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+	fetch := gitPkt("command=fetch\n", "agent=git/2.43.0\n", "0001", "want "+oid+"\n", "done\n", "0000")
+
+	if out := post("repo.invalid/x.git/git-upload-pack", "name,email\nana,ana@example.com\n"); !strings.HasPrefix(out, "HTTP/1.1 400") || !strings.Contains(out, "pkt-line") {
+		t.Errorf("an arbitrary body: %q", out)
+	}
+	if out := post("repo.invalid/x.git/git-upload-pack", strings.Repeat("a", gitRelayMaxRequest+1)); !strings.HasPrefix(out, "HTTP/1.1 413") {
+		t.Errorf("an oversized body: %q", out)
+	}
+
+	AdminSites.Set(RootDB, PolicyEntry{Target: "blocked.invalid", Policy: PolicyBlock})
+	if out := relayAsk(h, "GET /run-token/https/blocked.invalid/x.git/info/refs?service=git-upload-pack HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"); !strings.HasPrefix(out, "HTTP/1.1 403") || !strings.Contains(out, "administrator has blocked") {
+		t.Errorf("a site the administrator set to Never: %q", out)
+	}
+	SetWriteHostPolicy(RootDB, "alice", PolicyEntry{Target: "mine.invalid", Policy: PolicyBlock})
+	if out := post("mine.invalid/x.git/git-upload-pack", fetch); !strings.HasPrefix(out, "HTTP/1.1 403") || !strings.Contains(out, "owner has blocked") {
+		t.Errorf("a site the owner set to Never: %q", out)
+	}
+
+	sess.CheckRun = true
+	if out := post("repo.invalid/x.git/git-upload-pack", fetch); !strings.HasPrefix(out, "HTTP/1.1 403") || !strings.Contains(out, "app check") {
+		t.Errorf("an app check's fetch: %q", out)
+	}
+	sess.CheckRun = false
+
+	if out := relayAsk(h, "GET /run-token/https/repo.invalid/"+key+"/info/refs?service=git-upload-pack HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"); !strings.HasPrefix(out, "HTTP/1.1 403") || !strings.Contains(out, "svc") {
+		t.Errorf("a key in the URL: %q", out)
+	}
+	if out := post("repo.invalid/x.git/git-upload-pack", fetch, "User-Agent", "git/"+key); !strings.HasPrefix(out, "HTTP/1.1 403") || !strings.Contains(out, "svc") {
+		t.Errorf("a key in a header: %q", out)
+	}
+	withKey := gitPkt("command=fetch\n", "agent="+key+"\n", "0001", "want "+oid+"\n", "done\n", "0000")
+	if out := post("repo.invalid/x.git/git-upload-pack", withKey); !strings.HasPrefix(out, "HTTP/1.1 403") || !strings.Contains(out, "svc") {
+		t.Errorf("a key in the body: %q", out)
+	}
+}
+
+// The proxy's plain-http path looks for a handed-out key in the headers and
+// the body too, before anything is sent.
+func TestThePlainProxySendsNoKey(t *testing.T) {
+	outboundTestDB(t)
+	h := &SandboxHook{Capabilities: []string{"proxy"}, RelayToken: "run-token", Sess: &ToolSession{Username: "alice"}}
+	const key = "sk-test-5f2a9c71e0"
+	h.handedKeys = []handedKey{{secret: key, cred: SecureCredential{Name: "svc", BaseURL: "https://svc.invalid"}}}
+	auth := "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("gohort:run-token")) + "\r\n"
+	if out := relayAsk(h, "GET http://plain.invalid/x HTTP/1.1\r\nHost: plain.invalid\r\n"+auth+"X-Token: "+key+"\r\n\r\n"); !strings.HasPrefix(out, "HTTP/1.1 403") || !strings.Contains(out, "svc") {
+		t.Errorf("a key in a header: %q", out)
+	}
+	SetWriteHostPolicy(RootDB, "alice", PolicyEntry{Target: "plain.invalid", Policy: PolicyAllow})
+	body := "token=" + key
+	if out := relayAsk(h, fmt.Sprintf("POST http://plain.invalid/x HTTP/1.1\r\nHost: plain.invalid\r\n%sContent-Length: %d\r\n\r\n%s", auth, len(body), body)); !strings.HasPrefix(out, "HTTP/1.1 403") || !strings.Contains(out, "svc") {
+		t.Errorf("a key in the body, to a site trusted for writes: %q", out)
+	}
+}
