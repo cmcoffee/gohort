@@ -98,6 +98,21 @@ func newUpdateFixture(t *testing.T) *updateFixture {
 	return f
 }
 
+// updateEvents is the update entries in the activity log once there are
+// want of them, or as they are after a few seconds. The restart is scheduled
+// before the entry is written (selfupdate's done callback runs after
+// restartOnto), so a slow machine sees the restart first.
+func (f *updateFixture) updateEvents(want int) []activity.Event {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		events := activity.List(f.db, activity.Filter{Kind: activity.Update})
+		if len(events) >= want || time.Now().After(deadline) {
+			return events
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func (f *updateFixture) actions(t *testing.T) []string {
 	t.Helper()
 	var rows []map[string]string
@@ -160,7 +175,7 @@ func TestTheUpdateSectionChecksThenInstalls(t *testing.T) {
 	if st := f.status(t); !strings.Contains(st["running"], "0.9.380 is installed and runs when gohort restarts") || st["updates_here"] != "" || st["previous"] != "0.9.377" {
 		t.Errorf("after installing: %+v", st)
 	}
-	events := activity.List(f.db, activity.Filter{Kind: activity.Update})
+	events := f.updateEvents(1)
 	if len(events) != 1 || events[0].User != "root" || events[0].Detail != "updated gohort from 0.9.377 to 0.9.380" {
 		t.Errorf("the activity log has %+v", events)
 	}
@@ -178,7 +193,7 @@ func TestTheUpdateSectionChecksThenInstalls(t *testing.T) {
 		t.Fatalf("rollback: %d %s", w.Code, w.Body.String())
 	}
 	<-f.restarted
-	if events := activity.List(f.db, activity.Filter{Kind: activity.Update}); len(events) != 2 || events[0].Detail != "rolled gohort back from 0.9.380 to 0.9.377" {
+	if events := f.updateEvents(2); len(events) != 2 || events[0].Detail != "rolled gohort back from 0.9.380 to 0.9.377" {
 		t.Errorf("the activity log has %+v", events)
 	}
 }
