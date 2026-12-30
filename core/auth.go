@@ -1717,18 +1717,34 @@ func AuthValidateSession(db Database, token string) (string, bool) {
 		return "", false
 	}
 
-	// Cache it.
+	// Cache it, but only while the record is still stored. A logout or a
+	// revocation between the read above and here (AuthDestroySession,
+	// revokeUserSessionsExcept, both under sessionMu) would otherwise be
+	// undone by this write, and the session would work until a restart. The
+	// check is under the lock they hold, as saveRenewedAuthSession's is; a
+	// cache hit still reads nothing.
+	sessionBeforeCache()
 	sessionMu.Lock()
+	defer sessionMu.Unlock()
+	var cur authSession
+	if !db.Get(AuthSessionTable, sessionStoreKey(token), &cur) {
+		return "", false
+	}
 	sessionCache[token] = &sess
-	sessionMu.Unlock()
 	return sess.User, true
 }
 
-// AuthDestroySession removes a session (logout).
+// sessionBeforeCache runs between AuthValidateSession's read of a stored
+// session and its cache write; a test puts a revocation there.
+var sessionBeforeCache = func() {}
+
+// AuthDestroySession removes a session (logout). The cache and the store
+// are cleared under one hold of sessionMu, so a validation cannot read the
+// record between the two and cache it again.
 func AuthDestroySession(db Database, token string) {
 	sessionMu.Lock()
+	defer sessionMu.Unlock()
 	delete(sessionCache, token)
-	sessionMu.Unlock()
 	db.Unset(AuthSessionTable, sessionStoreKey(token))
 	db.Unset(AuthSessionTable, token) // a record from before tokens were hashed
 }

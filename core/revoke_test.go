@@ -440,3 +440,36 @@ func TestDeleteUserRemovesPicturesAndPendingRequests(t *testing.T) {
 		t.Error("carol's request went too")
 	}
 }
+
+// A logout or a revocation that lands after a validation has read the
+// stored session, and before it caches it, stays done: the validation
+// fails, and nothing is cached to bring it back. The interleaving is forced
+// with sessionBeforeCache, not left to timing.
+func TestASessionRevokedMidValidationStaysRevoked(t *testing.T) {
+	for name, revoke := range map[string]func(Database, string){
+		"logout":     AuthDestroySession,
+		"revocation": func(db Database, _ string) { revokeUserSessionsExcept(db, "alice", "") },
+	} {
+		db := revokeFixture(t, "alice")
+		token := AuthCreateSession(db, "alice")
+		// As after a restart: the next validation reads the store.
+		sessionMu.Lock()
+		delete(sessionCache, token)
+		sessionMu.Unlock()
+		sessionBeforeCache = func() { revoke(db, token) }
+		_, ok := AuthValidateSession(db, token)
+		sessionBeforeCache = func() {}
+		if ok {
+			t.Errorf("%s: the validation it raced still passed", name)
+		}
+		if _, ok := AuthValidateSession(db, token); ok {
+			t.Errorf("%s: the session came back", name)
+		}
+		sessionMu.RLock()
+		_, cached := sessionCache[token]
+		sessionMu.RUnlock()
+		if cached {
+			t.Errorf("%s: the revoked session was cached", name)
+		}
+	}
+}
