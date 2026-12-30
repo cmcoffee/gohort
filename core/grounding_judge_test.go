@@ -8,6 +8,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cmcoffee/gohort/core/facttrace"
 	"github.com/cmcoffee/gohort/core/replyguard"
@@ -807,6 +808,7 @@ func TestTheSourceCheckStartsInShadow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loop: %v", err)
 	}
+	shadowJudges.Wait()
 	if judged == 0 {
 		t.Fatal("the source check did not run for an agent that set nothing")
 	}
@@ -815,5 +817,65 @@ func TestTheSourceCheckStartsInShadow(t *testing.T) {
 	}
 	if fake.Calls() != 2 {
 		t.Errorf("the fact trace asked the agent while the source check was in shadow: %d model calls", fake.Calls())
+	}
+	// Run after the reply, it still counts what it would have done.
+	shadowed := 0
+	for _, st := range replyguard.Stats() {
+		if st.ID == correctionUnsourced {
+			shadowed += st.Shadowed
+		}
+	}
+	if shadowed == 0 {
+		t.Error("the shadowed source check's firing was not counted")
+	}
+}
+
+// In shadow the source check's verdict changes nothing, so the reply does
+// not wait for it: the loop returns while the judge is still out, and the
+// judge, run after, still gets a verdict that outlives the turn
+// (0.9.1351: every agent's reply had waited 1 to 3.5s for it).
+func TestAShadowedSourceCheckDoesNotHoldTheReply(t *testing.T) {
+	replyguard.SetStore(guardStore{})
+	defer replyguard.SetStore(nil)
+	release, judged := make(chan struct{}), make(chan sourcecheck.Evidence, 1)
+	fake := &FakeLLM{Turns: []FakeTurn{
+		{ToolCalls: []ToolCall{{ID: "s1", Name: "web_search", Args: map[string]any{"query": "gpu memory share"}}}},
+		{Content: "Memory is 80% of the card's bill of materials, about 1,437 dollars.", Repeat: true},
+	}}
+	app := &AppCore{LLM: fake}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "how much of a GPU is memory?"}}, AgentLoopConfig{
+			MaxRounds: 5,
+			RouteKey:  "test.sourceshadow.async",
+			Tools: []AgentToolDef{{
+				Tool: Tool{Name: "web_search", Description: "search", Parameters: map[string]ToolParam{"query": {Type: "string", Description: "q"}}},
+				Handler: func(ctx context.Context, args map[string]any) (string, error) {
+					return UntrustedToolResultFence + "One aggregator: memory is over 80% of the total BOM.", nil
+				},
+			}},
+			TurnSourceJudge: func(ev sourcecheck.Evidence) (sourcecheck.Verdict, bool) {
+				<-release
+				judged <- ev
+				return sourcecheck.Verdict{}, true
+			},
+		})
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("the reply waited for a shadowed source check")
+	}
+	close(release)
+	shadowJudges.Wait()
+	select {
+	case ev := <-judged:
+		if !ev.Detached {
+			t.Error("the check run after the reply was not marked detached, so its judge stops with the turn")
+		}
+	default:
+		t.Error("the shadowed source check never ran")
 	}
 }

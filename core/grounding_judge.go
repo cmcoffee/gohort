@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/cmcoffee/gohort/core/facttrace"
 	"github.com/cmcoffee/gohort/core/replyguard"
@@ -274,12 +275,22 @@ func sourceLabel(c ToolCall) string {
 // correction can act on, none when the reply holds up or no judgement was
 // reached.
 func (lr *loopRun) sourceJudge(reply string) []sourcecheck.Finding {
-	if lr.cfg.TurnSourceJudge == nil || lr.guardOff(correctionUnsourced) || !sourcecheck.WorthChecking(reply) {
+	ev, ft, ok := lr.sourceEvidence(reply)
+	if !ok {
 		return nil
+	}
+	return settleSourceFindings(lr.cfg.TurnSourceJudge, ev, ft)
+}
+
+// sourceEvidence is what the source check reads for reply, and the fact
+// trace that settles its findings; false when there is no check to run.
+func (lr *loopRun) sourceEvidence(reply string) (sourcecheck.Evidence, *factTraced, bool) {
+	if lr.cfg.TurnSourceJudge == nil || lr.guardOff(correctionUnsourced) || !sourcecheck.WorthChecking(reply) {
+		return sourcecheck.Evidence{}, nil, false
 	}
 	srcs, abridged := sourcesRead(lr.history)
 	if len(srcs) == 0 {
-		return nil
+		return sourcecheck.Evidence{}, nil, false
 	}
 	ev := sourcecheck.Evidence{Reply: reply, Sources: srcs, Abridged: abridged}
 	ft := lr.factTrace
@@ -288,12 +299,45 @@ func (lr *loopRun) sourceJudge(reply string) []sourcecheck.Finding {
 	} else {
 		ft = nil
 	}
-	v, ok := lr.cfg.TurnSourceJudge(ev)
+	return ev, ft, true
+}
+
+// shadowJudges is the source checks running after their replies went out,
+// for a test to wait on.
+var shadowJudges sync.WaitGroup
+
+// shadowSourceJudge is the source check while its guard is in shadow: the
+// verdict changes nothing, so the reply does not wait for it. It runs after
+// the reply has gone, on a context that outlives the turn, and counts what
+// it would have done as the guard's shadow does. Before 0.9.1351 it ran on
+// the reply's path and every agent's reply waited for the judge.
+func (lr *loopRun) shadowSourceJudge(reply string) {
+	ev, ft, ok := lr.sourceEvidence(reply)
+	if !ok {
+		return
+	}
+	ev.Detached = true
+	judge := lr.cfg.TurnSourceJudge
+	counts := lr.corrections.available(correctionUnsourced) && lr.round < lr.maxRounds
+	model, tier := lr.replyGuardModel(), lr.replyGuardTier()
+	shadowJudges.Add(1)
+	go func() {
+		defer shadowJudges.Done()
+		if fs := settleSourceFindings(judge, ev, ft); len(fs) > 0 && counts {
+			recordShadowFiring(correctionUnsourced, tier, model, reply)
+		}
+	}()
+}
+
+// settleSourceFindings asks judge about ev and returns the findings a
+// correction can act on: a finding that no source gives a claim whose every
+// detail the trace placed in what was read is the judge not seeing it, and
+// is dropped.
+func settleSourceFindings(judge sourcecheck.Judge, ev sourcecheck.Evidence, ft *factTraced) []sourcecheck.Finding {
+	v, ok := judge(ev)
 	if !ok {
 		return nil
 	}
-	// A finding that no source gives a claim whose every detail the trace
-	// placed in what was read is the judge not seeing it: dropped.
 	var out []sourcecheck.Finding
 	for _, f := range v.Usable() {
 		if f.Kind == sourcecheck.Unsupported && ft.settles(f.Claim) {

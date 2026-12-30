@@ -41,6 +41,10 @@ type Evidence struct {
 	// everything the conversation read, in full (core's fact trace), for the
 	// judge to read beside the sources; "" when nothing was traced.
 	Traced string
+	// Detached is a check run after the reply has gone (its guard in
+	// shadow, where the verdict changes nothing): the judge must not stop
+	// when the turn's request ends.
+	Detached bool
 }
 
 // Finding kinds.

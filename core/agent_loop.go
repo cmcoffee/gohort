@@ -3958,7 +3958,11 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 	// outside, for every agent the host gives a source judge. A date, a number, a
 	// role or an order of events that a source contradicts, or that none of
 	// them gives, is the kind of error a reader takes on trust.
-	if fs := lr.sourceJudge(lr.rs.resp.Content); len(fs) > 0 {
+	// In shadow its verdict changes nothing, so the reply does not wait for
+	// it: it runs after the reply has gone (shadowSourceJudge).
+	if lr.guardShadowed(correctionUnsourced) {
+		lr.shadowSourceJudge(lr.rs.resp.Content)
+	} else if fs := lr.sourceJudge(lr.rs.resp.Content); len(fs) > 0 {
 		if lr.corrections.available(correctionUnsourced) && lr.round < lr.maxRounds && lr.guardActs(correctionUnsourced) {
 			Debug("[agent_loop] source check: %d claim(s) its sources do not bear out (first %q); re-prompting: correction %d/%d",
 				len(fs), truncForLog(fs[0].Claim, 80), lr.corrections.spend(correctionUnsourced), maxCorrectionsPerKind)

@@ -294,6 +294,11 @@ func (T *OrchestrateApp) turnSourceJudge(ctx context.Context) sourcecheck.Judge 
 		return nil
 	}
 	return func(ev sourcecheck.Evidence) (sourcecheck.Verdict, bool) {
+		if ev.Detached {
+			// Run after the reply went out: the turn's request may be
+			// over, and the shadow count still wants the verdict.
+			return T.judgeTurnSources(context.WithoutCancel(ctx), ev)
+		}
 		return T.judgeTurnSources(ctx, ev)
 	}
 }

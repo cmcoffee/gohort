@@ -1429,6 +1429,18 @@ func (lr *loopRun) guardRetries(kind string) int {
 	return replyguard.Resolve(kind, lr.replyGuardTier()).Retries
 }
 
+// guardShadowed reports whether kind is in shadow on this turn's tier.
+func (lr *loopRun) guardShadowed(kind string) bool {
+	return replyguard.ModeFor(kind, lr.replyGuardTier()) == replyguard.Shadow
+}
+
+// recordShadowFiring counts a shadowed guard's firing as what it would have
+// done, and says so in the log.
+func recordShadowFiring(kind, tier, model, reply string) {
+	replyguard.Record(kind, tier, model, reply, false)
+	Debug("[agent_loop] %s would have fired (shadow on the %s tier): reply left as it is", kind, chooseStr(tier, "unknown"))
+}
+
 // guardActs is every reply guard's decision point: called once it has found
 // its problem and has budget to correct it. On, the firing is counted and the
 // guard acts. Shadow, it is counted as what the guard would have done and the
@@ -1440,8 +1452,7 @@ func (lr *loopRun) guardActs(kind string) bool {
 	case replyguard.Off:
 		return false
 	case replyguard.Shadow:
-		replyguard.Record(kind, tier, model, lr.rs.resp.Content, false)
-		Debug("[agent_loop] %s would have fired (shadow on the %s tier): reply left as it is", kind, chooseStr(tier, "unknown"))
+		recordShadowFiring(kind, tier, model, lr.rs.resp.Content)
 		return false
 	}
 	sid := replyguard.RecordSample(kind, tier, model, lr.rs.resp.Content, true)
