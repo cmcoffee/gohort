@@ -383,6 +383,10 @@ func (r taskRequester) applyTo(t *chatTurn, sess *ToolSession, chatID string) {
 	}
 	if sess != nil {
 		sess.SpeakerName, sess.SpeakerHandle, sess.SpeakerIsOwner = r.Name, r.Handle, false
+		sess.OutsideParty = sess.OutsideParty || t.strangerOnChannel()
+	}
+	if t.ctx != nil {
+		t.ctx = t.withChannelStranger(t.ctx)
 	}
 }
 

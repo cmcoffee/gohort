@@ -165,6 +165,10 @@ type ToolSession struct {
 	SpeakerName    string
 	SpeakerHandle  string
 	SpeakerIsOwner bool
+	// OutsideParty marks a turn for someone outside the account it runs
+	// under: a person other than the owner on a channel, whose turn runs as
+	// the owner's account. Its reach is an outside party's (ForOutsideParty).
+	OutsideParty bool
 	// StatusCallback, if set, is invoked by the send_status tool to deliver
 	// an in-progress status message to the user mid-turn ("Working on it...").
 	// Each app wires it differently: chat emits an SSE status event, phantom
@@ -979,11 +983,38 @@ func (s *ToolSession) ProvedAdmin() bool {
 // a test there holds the two together).
 const outsidePartyPrefix = "outside:"
 
-// ForOutsideParty reports a turn for a person outside gohort, through an
-// outside-audience key: what it fetches reaches public addresses only, since
-// there the address is a stranger's to choose (core/sharing.go).
+// ForOutsideParty reports a turn for a person outside gohort: through an
+// outside-audience key, or someone other than the owner on a channel (marked
+// on the session or on the work it came from, WithOutsideParty). What it
+// fetches, and where the owner's credentials reach for it, is public
+// addresses only, since there the address is a stranger's to choose
+// (core/sharing.go).
 func (s *ToolSession) ForOutsideParty() bool {
-	return s != nil && strings.HasPrefix(strings.TrimSpace(s.Username), outsidePartyPrefix)
+	if s == nil {
+		return false
+	}
+	return s.OutsideParty || OutsidePartyIn(s.Ctx) || strings.HasPrefix(strings.TrimSpace(s.Username), outsidePartyPrefix)
+}
+
+type outsidePartyKey struct{}
+
+// WithOutsideParty marks ctx as work for someone outside the account it runs
+// under, so a session built for anything it starts (a dispatch, a delegation)
+// keeps an outside party's reach.
+func WithOutsideParty(ctx context.Context) context.Context {
+	if ctx == nil || OutsidePartyIn(ctx) {
+		return ctx
+	}
+	return context.WithValue(ctx, outsidePartyKey{}, true)
+}
+
+// OutsidePartyIn reports ctx carrying WithOutsideParty.
+func OutsidePartyIn(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(outsidePartyKey{}).(bool)
+	return v
 }
 
 // FetchContext is the session's context, marked to let what it fetches reach

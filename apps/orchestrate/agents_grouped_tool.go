@@ -1473,9 +1473,11 @@ func (ar *agentsRun) buildSession() {
 	// approved to change is asked about again (change_approval.go).
 	resetChangeApprovals(t.user, ar.subSessID)
 	ar.subSess = &ToolSession{
-		LLM:           t.app.LLM,
-		LeadLLM:       t.app.LeadLLM,
-		Username:      t.user,
+		LLM:      t.app.LLM,
+		LeadLLM:  t.app.LeadLLM,
+		Username: t.user,
+		// A dispatch a stranger's turn made reaches as the stranger does.
+		OutsideParty:  OutsidePartyIn(ar.ctx) || t.strangerOnChannel(),
 		DB:            t.udb,
 		ChatSessionID: ar.subSessID,
 		// A dispatch runs under its own id so its ephemeral state stays off the

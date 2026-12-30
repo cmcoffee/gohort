@@ -190,6 +190,9 @@ func (t *chatTurn) withChannelStranger(ctx context.Context) context.Context {
 	if ctx == nil || !t.strangerOnChannel() {
 		return ctx
 	}
+	// The stranger's reach goes with the work too: whatever it starts
+	// reaches public addresses only, the owner's credentials included.
+	ctx = WithOutsideParty(ctx)
 	if _, ok := ctx.Value(channelStrangerKey{}).(channelStranger); ok {
 		return ctx
 	}

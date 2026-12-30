@@ -1007,6 +1007,7 @@ func (fr *fireRun) buildToolkit() {
 	p.Requester.applyTo(fr.subTurn, fr.subSess, p.ChannelChatID)
 	fr.ctx = fr.subTurn.withChannelStranger(fr.ctx)
 	fr.subTurn.ctx = fr.subTurn.withChannelStranger(fr.subTurn.ctx)
+	fr.subSess.OutsideParty = fr.subSess.OutsideParty || OutsidePartyIn(fr.ctx)
 	fr.tools = append(fr.tools, fr.extraTools...)
 	if fr.appPub != nil {
 		bindPublisher(fr.appPub, fr.subTurn)

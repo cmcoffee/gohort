@@ -2204,6 +2204,9 @@ func (cr *continuingRun) buildTurn() {
 	}
 	cr.ctx = cr.subTurn.withChannelStranger(cr.ctx)
 	cr.subTurn.ctx = cr.subTurn.withChannelStranger(cr.subTurn.ctx)
+	// Its session was built before the mark: a stranger's turn, or one
+	// handed a stranger's work, reaches as an outside party does.
+	cr.subSess.OutsideParty = cr.subSess.OutsideParty || OutsidePartyIn(cr.ctx)
 	cr.tools = append(cr.tools, cr.extraTools...)
 	// delegate runs without asking only where agents(run) would.
 	cr.tools = cr.subTurn.gateDelegate(cr.tools)
