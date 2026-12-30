@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/cmcoffee/gohort/core/appreach"
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -3030,7 +3031,8 @@ func TestACredentialsClientNeverDialsAMetadataAddress(t *testing.T) {
 		if !ac.client() {
 			t.Fatalf("%s: no client", c.Name)
 		}
-		tr, ok := ac.httpClient.Transport.(*http.Transport)
+		tr := sourcehooks.BaseTransport(ac.httpClient.Transport)
+		ok := tr != nil
 		if !ok || tr.DialContext == nil {
 			t.Fatalf("%s: the client dials with no check", c.Name)
 		}
@@ -3951,4 +3953,3 @@ func TestATypedCredentialNameIsMadeIntoOne(t *testing.T) {
 		t.Errorf("someone else's record kept bob's typed name: %q", got)
 	}
 }
-

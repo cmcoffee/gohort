@@ -14,7 +14,9 @@ import (
 func TestClientIPBelievesOnlyTrustedProxies(t *testing.T) {
 	prev := TrustedProxiesFunc
 	t.Cleanup(func() { TrustedProxiesFunc = prev })
-	TrustedProxiesFunc = func() string { return "10.0.0.5" }
+	// The local proxy is listed: once a list is set, loopback is believed
+	// only from it (TestLoopbackIsBelievedOnlyWhenListedOrNothingIs).
+	TrustedProxiesFunc = func() string { return "10.0.0.5, 127.0.0.1" }
 
 	cases := []struct {
 		name, remote, xff, real, want string
@@ -94,5 +96,41 @@ func TestAListedProxyThatForwardsNoClientIsWarnedAboutOnce(t *testing.T) {
 	ClientIP(req("198.51.100.7:4001", ""))
 	if len(warned) != 1 || warned[0] != "198.51.100.7" {
 		t.Errorf("the listed proxy that names no client: %v", warned)
+	}
+}
+
+// Anything on this host reaches gohort from loopback: a script with raw
+// network, a command run outside the sandbox. With no proxy list, loopback is
+// the proxy and is believed, as a same-host proxy with nothing configured
+// needs. Once a list is set it is the whole list: loopback off it is a client
+// like any other, and what it claims is not who it is.
+func TestLoopbackIsBelievedOnlyWhenListedOrNothingIs(t *testing.T) {
+	prev := TrustedProxiesFunc
+	t.Cleanup(func() { TrustedProxiesFunc = prev })
+	ask := func() (string, bool) {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = "127.0.0.1:5000"
+		r.Header.Set("X-Forwarded-For", "198.51.100.7")
+		r.Header.Set("X-Forwarded-Proto", "https")
+		return ClientIP(r).String(), ForwardedHTTPS(r)
+	}
+	for _, c := range []struct {
+		list, ip string
+		https    bool
+	}{
+		{"", "198.51.100.7", true},
+		{"10.0.0.5", "127.0.0.1", false},
+		{"10.0.0.5, 127.0.0.1", "198.51.100.7", true},
+		{"10.0.0.5, 127.0.0.0/8", "198.51.100.7", true},
+	} {
+		list := c.list
+		TrustedProxiesFunc = func() string { return list }
+		if ip, https := ask(); ip != c.ip || https != c.https {
+			t.Errorf("list %q: client %s https %v, want %s %v", c.list, ip, https, c.ip, c.https)
+		}
+	}
+	TrustedProxiesFunc = nil
+	if ip, _ := ask(); ip != "198.51.100.7" {
+		t.Errorf("no list func: client %s, want the forwarded one", ip)
 	}
 }

@@ -1435,7 +1435,7 @@ func fetchArticleInternal(ctx context.Context, target_url string, max_chars int)
 	// are not checked, as they never were on this read, so a site on this
 	// network with its own certificate still reads.
 	client := sourcehooks.FetchHTTPClient(public)
-	tr := client.Transport.(*http.Transport)
+	tr := sourcehooks.BaseTransport(client.Transport)
 	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	tr.TLSHandshakeTimeout, tr.ResponseHeaderTimeout = 5*time.Second, 10*time.Second
 	readCtx, cancel := context.WithTimeout(ctx, pageReadLimit)

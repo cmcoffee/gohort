@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -217,7 +218,8 @@ func TestTheDialIsCheckedToo(t *testing.T) {
 	} else {
 		resp.Body.Close()
 	}
-	tr, ok := httpClient(Server{Owner: "dana"}).Transport.(*http.Transport)
+	tr := sourcehooks.BaseTransport(httpClient(Server{Owner: "dana"}).Transport)
+	ok := tr != nil
 	if !ok || tr.DialContext == nil {
 		t.Fatal("a person's server dials with no check")
 	}
@@ -543,4 +545,3 @@ func TestAServerNameIsMadeIntoOne(t *testing.T) {
 		}
 	}
 }
-

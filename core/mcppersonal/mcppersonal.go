@@ -403,7 +403,7 @@ func dropClient(owner, name string) {
 // checked on the address actually dialled. No header deadline: a slow tool's
 // answer comes when it comes, and the call's context bounds it.
 func httpClient(s Server) *http.Client {
-	return &http.Client{Transport: sourcehooks.NetworkTransport()}
+	return &http.Client{Transport: sourcehooks.StripForwarding(sourcehooks.NetworkTransport())}
 }
 
 // connect opens and initializes a connection to s.

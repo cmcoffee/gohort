@@ -3715,7 +3715,7 @@ func (ac *apiCall) client() bool {
 		ac.httpClient.Transport = NewPublicHTTPClient().Transport
 	} else {
 		// Anywhere on this network or the internet but a metadata address.
-		ac.httpClient.Transport = sourcehooks.NetworkTransport()
+		ac.httpClient.Transport = sourcehooks.StripForwarding(sourcehooks.NetworkTransport())
 	}
 	if c.InsecureSkipTLS {
 		// Per-credential opt-out of cert verification (self-signed / IP-addressed
@@ -3729,13 +3729,13 @@ func (ac *apiCall) client() bool {
 // a credential held to public addresses stays held to them: replacing the
 // transport with a fresh default one dropped that rule along with the check.
 func skipVerify(rt http.RoundTripper) http.RoundTripper {
-	base, _ := rt.(*http.Transport)
+	base := sourcehooks.BaseTransport(rt)
 	if base == nil {
 		base = http.DefaultTransport.(*http.Transport)
 	}
 	tr := base.Clone()
 	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
-	return tr
+	return sourcehooks.StripForwarding(tr)
 }
 
 func (ac *apiCall) send() bool {

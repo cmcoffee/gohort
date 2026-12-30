@@ -101,7 +101,9 @@ func TestLimitRequestBodyLeavesBodilessRequestsAlone(t *testing.T) {
 func TestForwardedHTTPSBelievesOnlyTrustedProxies(t *testing.T) {
 	prev := TrustedProxiesFunc
 	t.Cleanup(func() { TrustedProxiesFunc = prev })
-	TrustedProxiesFunc = func() string { return "10.0.0.5" }
+	// The local proxy is listed: once a list is set, loopback is believed
+	// only from it (TestLoopbackIsBelievedOnlyWhenListedOrNothingIs).
+	TrustedProxiesFunc = func() string { return "10.0.0.5, 127.0.0.1" }
 
 	cases := []struct {
 		name, remote, proto string

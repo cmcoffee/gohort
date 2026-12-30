@@ -336,7 +336,7 @@ func (t transport) raw(ctx context.Context, rawURL, method string, body io.Reade
 		// from the server's recent answers, or the full wait on a retry) in
 		// place of the general time to first byte.
 		if d, ok := media.FirstByteWait(ctx); ok {
-			if tr, isTr := client.Transport.(*http.Transport); isTr {
+			if tr := sourcehooks.BaseTransport(client.Transport); tr != nil {
 				tr.ResponseHeaderTimeout = d
 			}
 		}

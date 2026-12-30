@@ -2,12 +2,13 @@ package core
 
 import (
 	"context"
-	"strings"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/cmcoffee/gohort/core/netgate"
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 )
 
 // A record in an app whose records belong to whoever made them reaches its
@@ -91,7 +92,8 @@ func TestAMonitorReachesThisNetworkButNeverMetadata(t *testing.T) {
 	if v, err := fetchAndExtract(context.Background(), EventMonitor{Owner: "dana", URL: srv.URL}); err != nil || v != "up" {
 		t.Errorf("a monitor on this network: %q %v", v, err)
 	}
-	tr, ok := monitorClient().Transport.(*http.Transport)
+	tr := sourcehooks.BaseTransport(monitorClient().Transport)
+	ok := tr != nil
 	if !ok || tr.DialContext == nil {
 		t.Fatal("a poll dials with no check")
 	}
@@ -99,4 +101,3 @@ func TestAMonitorReachesThisNetworkButNeverMetadata(t *testing.T) {
 		t.Errorf("a poll dialled a metadata address: %v", err)
 	}
 }
-

@@ -132,8 +132,12 @@ func parseCIDRList(list string) []*net.IPNet {
 }
 
 // TrustedProxiesFunc returns a comma-separated list of CIDR blocks (or bare
-// IPs) of reverse proxies whose X-Forwarded-For / X-Real-IP are believed, in
-// addition to loopback. Empty or unset: loopback only. Set by the application
+// IPs) of reverse proxies whose X-Forwarded-For / X-Real-IP are believed.
+// Empty or unset: loopback only, for a proxy on this host with nothing
+// configured. Once set, it is the whole list, loopback included only when it
+// is on it: anything on this host (a script with raw network, a command run
+// outside the sandbox) reaches gohort from loopback, and believed there it
+// could name any address. Set by the application
 // from gohort.ini's trusted_proxies. A proxy on another host left off it is
 // every client at once: one address for the login lockout (five bad guesses
 // from anyone lock everyone out), for admin_allowed_ips, and an HTTPS it
@@ -145,13 +149,14 @@ func trustedProxy(ip net.IP) bool {
 	if ip == nil {
 		return false
 	}
-	if ip.IsLoopback() {
-		return true
+	list := ""
+	if TrustedProxiesFunc != nil {
+		list = strings.TrimSpace(TrustedProxiesFunc())
 	}
-	if TrustedProxiesFunc == nil {
-		return false
+	if list == "" {
+		return ip.IsLoopback()
 	}
-	for _, n := range parseCIDRList(TrustedProxiesFunc()) {
+	for _, n := range parseCIDRList(list) {
 		if n.Contains(ip) {
 			return true
 		}

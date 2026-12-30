@@ -62,3 +62,48 @@ func TestAWriteFollowsARedirectOnlyOnItsHost(t *testing.T) {
 		t.Error("a write was followed off its host on the second hop")
 	}
 }
+
+// A request gohort sends never says who it was forwarded for: this server
+// believes those headers from a local proxy, so one an agent or a script
+// asked to send could otherwise come back in from loopback as anyone. The
+// caller's own request is left as it was.
+func TestARequestGohortSendsCarriesNoForwardingHeaders(t *testing.T) {
+	got := make(chan http.Header, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Clone()
+	}))
+	defer srv.Close()
+	for name, client := range map[string]*http.Client{
+		"bounded": NewBoundedHTTPClient(),
+		"network": {Transport: StripForwarding(NetworkTransport())},
+	} {
+		req, _ := http.NewRequest("GET", srv.URL, nil)
+		for _, h := range forwardingHeaders {
+			req.Header.Set(h, "198.51.100.7")
+		}
+		req.Header.Set("X-Kept", "yes")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		resp.Body.Close()
+		h := <-got
+		for _, f := range forwardingHeaders {
+			if v := h.Get(f); v != "" {
+				t.Errorf("%s: sent %s: %q", name, f, v)
+			}
+			if req.Header.Get(f) == "" {
+				t.Errorf("%s: the caller's request lost %s", name, f)
+			}
+		}
+		if h.Get("X-Kept") != "yes" {
+			t.Errorf("%s: another header was dropped", name)
+		}
+	}
+	// Each client this package makes strips them, whichever dial rule it has.
+	for name, c := range map[string]*http.Client{"public": NewPublicHTTPClient(), "fetch": FetchHTTPClient(false)} {
+		if _, ok := c.Transport.(stripForwarding); !ok || BaseTransport(c.Transport) == nil {
+			t.Errorf("%s client does not strip: %T", name, c.Transport)
+		}
+	}
+}

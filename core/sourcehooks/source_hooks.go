@@ -59,7 +59,7 @@ func NewBoundedHTTPClient() *http.Client {
 	tr.DialContext = (&net.Dialer{Timeout: HTTPConnectTimeout, KeepAlive: 30 * time.Second}).DialContext
 	tr.TLSHandshakeTimeout = HTTPConnectTimeout
 	tr.ResponseHeaderTimeout = HTTPRequestTimeout
-	return &http.Client{Transport: tr}
+	return &http.Client{Transport: StripForwarding(tr)}
 }
 
 // NewPublicHTTPClient is NewBoundedHTTPClient for a URL that must be on the
@@ -79,7 +79,7 @@ func NewPublicHTTPClient() *http.Client {
 	tr.DialContext = PublicDialer().DialContext
 	tr.TLSHandshakeTimeout = HTTPConnectTimeout
 	tr.ResponseHeaderTimeout = HTTPRequestTimeout
-	return &http.Client{Transport: tr, CheckRedirect: publicRedirectCheck}
+	return &http.Client{Transport: StripForwarding(tr), CheckRedirect: publicRedirectCheck}
 }
 
 // NewNetworkHTTPClient is NewPublicHTTPClient reaching this network as well
@@ -91,7 +91,7 @@ func NewNetworkHTTPClient() *http.Client {
 	tr.DialContext = NetworkDialer().DialContext
 	tr.TLSHandshakeTimeout = HTTPConnectTimeout
 	tr.ResponseHeaderTimeout = HTTPRequestTimeout
-	return &http.Client{Transport: tr, CheckRedirect: publicRedirectCheck}
+	return &http.Client{Transport: StripForwarding(tr), CheckRedirect: publicRedirectCheck}
 }
 
 // FetchHTTPClient is the client an agent's fetch goes through: public
@@ -220,6 +220,52 @@ func NetworkDialer() *net.Dialer {
 			return nil
 		},
 	}
+}
+
+// forwardingHeaders are the ones a reverse proxy uses to say who a request
+// came from. gohort believes them from a trusted proxy (loopback, when
+// trusted_proxies is unset), so a request it sends itself must never carry
+// them: what an agent or a script asked to send could otherwise reach this
+// server from loopback claiming any address (an admin's, past
+// admin_allowed_ips; a fresh one per guess, past the login lockout).
+var forwardingHeaders = []string{"X-Forwarded-For", "X-Real-Ip", "Forwarded", "X-Forwarded-Proto", "X-Forwarded-Host"}
+
+// stripForwarding is a RoundTripper that sends a request without
+// forwardingHeaders.
+type stripForwarding struct{ base *http.Transport }
+
+func (s stripForwarding) RoundTrip(r *http.Request) (*http.Response, error) {
+	for _, h := range forwardingHeaders {
+		if _, ok := r.Header[http.CanonicalHeaderKey(h)]; ok {
+			// A RoundTripper may not change the caller's request.
+			r = r.Clone(r.Context())
+			for _, h := range forwardingHeaders {
+				r.Header.Del(h)
+			}
+			break
+		}
+	}
+	return s.base.RoundTrip(r)
+}
+
+// StripForwarding is tr sending no forwarding headers. Every client this
+// package makes is one; a caller assigning NetworkTransport to its own
+// client wraps it here too.
+func StripForwarding(tr *http.Transport) http.RoundTripper { return stripForwarding{tr} }
+
+// BaseTransport is the *http.Transport under rt: rt itself, or the one a
+// StripForwarding wraps. nil for any other RoundTripper. For a caller that
+// adjusts a timeout or TLS setting on a client from this package; asserting
+// rt.(*http.Transport) on one fails, and a fallback to a fresh default
+// transport would drop the dial rule it was built with.
+func BaseTransport(rt http.RoundTripper) *http.Transport {
+	switch t := rt.(type) {
+	case *http.Transport:
+		return t
+	case stripForwarding:
+		return t.base
+	}
+	return nil
 }
 
 // NetworkTransport is the default transport dialling through NetworkDialer.

@@ -2283,7 +2283,7 @@ func fetchAndExtract(ctx context.Context, m EventMonitor) (string, error) {
 // or the internet but a cloud metadata address, checked on the address
 // actually dialled.
 func monitorClient() *http.Client {
-	return &http.Client{Timeout: 20 * time.Second, Transport: sourcehooks.NetworkTransport()}
+	return &http.Client{Timeout: 20 * time.Second, Transport: sourcehooks.StripForwarding(sourcehooks.NetworkTransport())}
 }
 
 // fetchExtractURL GETs url and pulls out the value to compare, via jsonPath,
