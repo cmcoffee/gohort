@@ -762,3 +762,60 @@ func TestGlobalTablesAreDeclaredInAppJSON(t *testing.T) {
 		t.Errorf("written back: legacy %v, global %v", legacy, global)
 	}
 }
+
+// A publish reads the folder's lib/ and assets/ only from inside it: a file
+// there that is a link would put whatever it named (a key, another person's
+// data) into the published app's code or its served files.
+func TestAPublishTakesNoLinkOutOfTheFolder(t *testing.T) {
+	turn, ws := folderTestTurn(t)
+	page := "<!DOCTYPE html><html><body><p>x</p></body></html>"
+	if _, err := turn.appDefCreateOrUpdate(map[string]any{"name": "Wx",
+		"sections": []any{map[string]any{"id": "page", "kind": "html", "html": page}}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := turn.appDefCheckout(map[string]any{"id": "wx"}); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(t.TempDir(), "credentials.json")
+	os.WriteFile(secret, []byte(`{"key": "PRIVATE"}`), 0o600)
+	folder := filepath.Join(ws, "wx.app")
+	os.MkdirAll(filepath.Join(folder, "assets"), 0o755)
+	if err := os.Symlink(secret, filepath.Join(folder, "assets", "key.json")); err != nil {
+		t.Skip("no symlinks here")
+	}
+	if _, err := turn.appDefPublish(map[string]any{"dir": "wx.app"}); err != nil {
+		t.Fatalf("a publish with a linked asset: %v", err)
+	}
+	if b, _, err := ReadAppAsset(turn.user, "wx", "key.json"); err == nil {
+		t.Errorf("a linked asset was served: %q", b)
+	}
+
+	os.MkdirAll(filepath.Join(folder, "lib"), 0o755)
+	os.Symlink(secret, filepath.Join(folder, "lib", "keys.py"))
+	turn.appDefPublish(map[string]any{"dir": "wx.app"})
+	if spec, _ := turnApp(turn, "wx"); strings.Contains(spec.Libraries["keys"], "PRIVATE") {
+		t.Error("a linked library was published")
+	}
+}
+
+// A checkout writes the folder through its root: a link a run planted at
+// app.json is replaced, and what it pointed at is left as it was.
+func TestACheckoutNeverWritesThroughALink(t *testing.T) {
+	turn, ws := folderTestTurn(t)
+	page := "<!DOCTYPE html><html><body><p>x</p></body></html>"
+	if _, err := turn.appDefCreateOrUpdate(map[string]any{"name": "Wx",
+		"sections": []any{map[string]any{"id": "page", "kind": "html", "html": page}}}, false); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "bashrc")
+	os.WriteFile(target, []byte("# mine\n"), 0o600)
+	folder := filepath.Join(ws, "wx.app")
+	os.MkdirAll(folder, 0o755)
+	if err := os.Symlink(target, filepath.Join(folder, "app.json")); err != nil {
+		t.Skip("no symlinks here")
+	}
+	turn.appDefCheckout(map[string]any{"id": "wx", "overwrite": true})
+	if b, _ := os.ReadFile(target); string(b) != "# mine\n" {
+		t.Errorf("the checkout wrote through the link: %q", b)
+	}
+}

@@ -25,6 +25,7 @@ import (
 	"github.com/cmcoffee/gohort/core/flows"
 	"github.com/cmcoffee/gohort/core/media"
 	"github.com/cmcoffee/gohort/core/outbound"
+	"github.com/cmcoffee/gohort/core/safefile"
 	"github.com/cmcoffee/gohort/core/sourcehooks"
 )
 
@@ -477,11 +478,13 @@ func (t *musicTool) RunWithSession(args map[string]any, sess *ToolSession) (stri
 		if err != nil {
 			return "", err
 		}
-		if _, err := os.Stat(abs); os.IsNotExist(err) {
-			if err := os.WriteFile(abs, data, 0o644); err != nil {
-				return "", err
-			}
+		// Created new and through the workspace's root, or the next name: a
+		// link waiting at the name (dangling, so it reads as free) or on the
+		// way is never written through.
+		if err := createNewIn(sess.WorkspaceDir, abs, data); err == nil {
 			break
+		} else if !os.IsExist(err) {
+			return "", err
 		}
 		rel = fmt.Sprintf("%s-%d%s", base, i, ext)
 	}
@@ -504,4 +507,20 @@ func bedrockHost(base, api string) string {
 		return "https://bedrock-mantle." + m[1] + ".api.aws"
 	}
 	return base
+}
+
+// createNewIn writes data to path, a file under root that must not exist:
+// through no link out of root, and never through a link at path itself.
+// An existing name answers an error os.IsExist reports.
+func createNewIn(root, path string, data []byte) error {
+	f, err := safefile.OpenFileIn(root, path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		safefile.RemoveIn(root, path)
+		return err
+	}
+	return f.Close()
 }

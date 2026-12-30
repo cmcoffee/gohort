@@ -216,7 +216,18 @@ func handToScript(agent string, returned *ToolSession, dir string) []string {
 			name = "attached" + attachedExt(raw)
 		}
 		place(filepath.Base(name), int64(len(raw)), func(dst string) error {
-			if err := os.WriteFile(dst, raw, 0600); err != nil {
+			// New only: a link waiting at a free-looking name (dangling, so
+			// os.Stat called it free) is not written through.
+			out, err := safefile.OpenFileIn(dir, dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+			if err != nil {
+				return err
+			}
+			if _, err := out.Write(raw); err != nil {
+				out.Close()
+				safefile.RemoveIn(dir, dst)
+				return err
+			}
+			if err := out.Close(); err != nil {
 				return err
 			}
 			filenotes.Record(dst, filenotes.Note{From: agent, Made: time.Now()})

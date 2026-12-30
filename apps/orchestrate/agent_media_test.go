@@ -1,6 +1,7 @@
 package orchestrate
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -701,5 +702,28 @@ func TestAHandedFileIsReadWithinItsOwnersWorkspaces(t *testing.T) {
 		t.Errorf("a link within the owner's own workspaces: %v", err)
 	} else {
 		f.Close()
+	}
+}
+
+// A file a run attached is written into the app script's folder only as a new
+// file: a link waiting at the free-looking name (dangling, so it read as
+// free) is not written through.
+func TestAnAttachedFileIsNotWrittenThroughALink(t *testing.T) {
+	dir, outside := t.TempDir(), t.TempDir()
+	planted := filepath.Join(outside, "planted")
+	if err := os.Symlink(planted, filepath.Join(dir, "notes.txt")); err != nil {
+		t.Skip("no symlinks here")
+	}
+	run := &ToolSession{}
+	run.AppendFile(FileAttachment{Name: "notes.txt", Data: base64.StdEncoding.EncodeToString([]byte("from the run"))})
+	handToScript("Scout", run, dir)
+	if _, err := os.Lstat(planted); err == nil {
+		t.Error("the attached file was written through the link")
+	}
+
+	run = &ToolSession{}
+	run.AppendFile(FileAttachment{Name: "kept.txt", Data: base64.StdEncoding.EncodeToString([]byte("from the run"))})
+	if got := handToScript("Scout", run, dir); len(got) != 1 || got[0] != "kept.txt" {
+		t.Errorf("an ordinary attachment: %v", got)
 	}
 }

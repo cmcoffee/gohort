@@ -275,3 +275,29 @@ func RemoveIn(root, path string) error {
 		return r.Remove(name)
 	})
 }
+
+// RemoveAllIn is os.RemoveAll for a path under root, through no link out of
+// it: a cleanup of a folder a run can write would otherwise empty wherever
+// that folder had been swapped to point.
+func RemoveAllIn(root, path string) error {
+	return within(root, path, func(r *os.Root, name string) error {
+		return r.RemoveAll(name)
+	})
+}
+
+// ReadDirIn is os.ReadDir for a folder under root, reached through no link out
+// of it. The entries are what the folder holds; a link among them is listed
+// as a link, not followed.
+func ReadDirIn(root, dir string) ([]os.DirEntry, error) {
+	var out []os.DirEntry
+	err := within(root, dir, func(r *os.Root, name string) error {
+		f, err := r.Open(name)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		out, err = f.ReadDir(-1)
+		return err
+	})
+	return out, err
+}

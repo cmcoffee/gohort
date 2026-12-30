@@ -802,8 +802,11 @@ func enforceFetchCacheQuota(workspaceDir string) {
 	if quota <= 0 {
 		return
 	}
+	// Listed and evicted through the workspace's root: a run writes this
+	// folder, and a .fetch_cache swapped for a link would otherwise have the
+	// eviction delete the oldest files wherever it pointed.
 	cacheDir := filepath.Join(workspaceDir, ".fetch_cache")
-	entries, err := os.ReadDir(cacheDir)
+	entries, err := safefile.ReadDirIn(workspaceDir, cacheDir)
 	if err != nil {
 		return
 	}
@@ -815,7 +818,7 @@ func enforceFetchCacheQuota(workspaceDir string) {
 	var files []entry
 	var total int64
 	for _, e := range entries {
-		if e.IsDir() {
+		if !e.Type().IsRegular() {
 			continue
 		}
 		info, err := e.Info()
@@ -839,7 +842,7 @@ func enforceFetchCacheQuota(workspaceDir string) {
 		}
 	}
 	for i := 0; i < len(files) && total > quota; i++ {
-		if err := os.Remove(files[i].path); err == nil {
+		if err := safefile.RemoveIn(workspaceDir, files[i].path); err == nil {
 			total -= files[i].size
 			Debug("[fetch_url] evicted cache entry %s (%d bytes, mtime %s)", files[i].path, files[i].size, files[i].mtime.Format(time.RFC3339))
 		}

@@ -310,3 +310,36 @@ func TestReplaceFileNeitherFollowsALinkNorReplacesAFolder(t *testing.T) {
 		t.Error("replaced a folder")
 	}
 }
+
+// A cleanup through a root lists and removes only inside it: a folder swapped
+// for a link out leads nowhere, and the root itself cannot be removed.
+func TestACleanupStaysInsideItsRoot(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(outside, "keep"), []byte("x"), 0o600)
+	if err := os.Symlink(outside, filepath.Join(root, "cache")); err != nil {
+		t.Skip("no symlinks here")
+	}
+	if _, err := ReadDirIn(root, filepath.Join(root, "cache")); err == nil {
+		t.Error("listed a folder through a link out of the root")
+	}
+	if err := RemoveAllIn(root, filepath.Join(root, "cache", "keep")); err == nil {
+		t.Error("removed through a link out of the root")
+	}
+	if err := RemoveAllIn(root, root); err == nil {
+		t.Error("removed the root itself")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "keep")); err != nil {
+		t.Error("a file outside the root was removed")
+	}
+
+	os.MkdirAll(filepath.Join(root, "runs", "old", "deep"), 0o700)
+	if entries, err := ReadDirIn(root, filepath.Join(root, "runs")); err != nil || len(entries) != 1 {
+		t.Errorf("listing a real folder: %v %v", entries, err)
+	}
+	if err := RemoveAllIn(root, filepath.Join(root, "runs", "old")); err != nil {
+		t.Errorf("removing a real folder: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "runs", "old")); err == nil {
+		t.Error("the folder is still there")
+	}
+}

@@ -24,6 +24,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/agenthost"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/safefile"
 	"github.com/cmcoffee/gohort/tools/appscript"
 )
 
@@ -299,14 +300,17 @@ func agentFilesDir(spec AppSpec) (string, string, error) {
 	if err != nil {
 		return "", "", fmt.Errorf("the script's folder is unavailable: %w", err)
 	}
+	// Made, listed and cleared through the workspace's root: the app's
+	// script writes this folder, and an agent_files swapped for a link would
+	// otherwise have the clearing empty wherever it pointed.
 	base := filepath.Join(ws, agentFilesFolder)
-	if err := os.MkdirAll(base, 0700); err != nil {
+	if err := safefile.MkdirAllIn(ws, base, 0700); err != nil {
 		return "", "", err
 	}
-	if old, err := os.ReadDir(base); err == nil {
+	if old, err := safefile.ReadDirIn(ws, base); err == nil {
 		for _, e := range old {
 			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > agentFilesKeep {
-				os.RemoveAll(filepath.Join(base, e.Name()))
+				safefile.RemoveAllIn(ws, filepath.Join(base, e.Name()))
 			}
 		}
 	}

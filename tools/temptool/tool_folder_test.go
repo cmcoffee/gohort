@@ -180,3 +180,35 @@ func TestAFolderRunsResultGivesNoInstruction(t *testing.T) {
 		}
 	}
 }
+
+// A publish reads the tool folder only as the files in it: a helper (or the
+// notes) that is a link to a host file is not taken into the tool.
+func TestAToolFolderPublishTakesNoLink(t *testing.T) {
+	sess := folderSession(t)
+	mustCreate(t, sess, map[string]any{"name": "wx", "description": "weather for a city", "mode": "shell",
+		"script_body": "import os\nprint(os.environ.get('city',''))\n", "script_name": "run.py",
+		"params": map[string]any{"city": map[string]any{"type": "string", "description": "a city"}}})
+	if _, err := toolCheckout(map[string]any{"name": "wx"}, sess); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(sess.WorkspaceDir, "wx.tool")
+	secret := filepath.Join(t.TempDir(), "id_ed25519")
+	os.WriteFile(secret, []byte("PRIVATE KEY"), 0o600)
+	if err := os.Symlink(secret, filepath.Join(dir, "keys.py")); err != nil {
+		t.Skip("no symlinks here")
+	}
+	toolPublish(map[string]any{"name": "wx"}, sess)
+	got, _ := loadExistingToolRecord(sess, "wx")
+	for _, f := range got.WorkspaceFiles {
+		if strings.Contains(f.Content, "PRIVATE") {
+			t.Errorf("a linked helper was taken into the tool as %s", f.Path)
+		}
+	}
+	os.Remove(filepath.Join(dir, "keys.py"))
+	os.Remove(filepath.Join(dir, "NOTES.md"))
+	os.Symlink(secret, filepath.Join(dir, "NOTES.md"))
+	toolPublish(map[string]any{"name": "wx"}, sess)
+	if got, _ := loadExistingToolRecord(sess, "wx"); strings.Contains(got.Notes, "PRIVATE") {
+		t.Error("linked notes were taken into the tool")
+	}
+}

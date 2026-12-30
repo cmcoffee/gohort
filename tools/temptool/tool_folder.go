@@ -184,7 +184,7 @@ func writeToolFolder(root, abs string, existing TempTool, base string) (toolFold
 			return m, err
 		}
 	} else {
-		os.Remove(filepath.Join(abs, toolFolderBaseFile))
+		safefile.RemoveIn(abs, filepath.Join(abs, toolFolderBaseFile))
 	}
 	return m, nil
 }
@@ -192,7 +192,10 @@ func writeToolFolder(root, abs string, existing TempTool, base string) (toolFold
 // toolFolderRead loads a folder into create/update arguments.
 func toolFolderRead(abs, rel string) (map[string]any, toolFolderManifest, error) {
 	var m toolFolderManifest
-	raw, err := os.ReadFile(filepath.Join(abs, toolManifestFile))
+	// Every file is read through the folder's root: a run writes this
+	// folder, and a file there that is a link (a helper pointing at a key)
+	// would put whatever it named into the tool.
+	raw, err := safefile.ReadFileIn(abs, filepath.Join(abs, toolManifestFile))
 	if err != nil {
 		return nil, m, fmt.Errorf("no %s in %s: start one with tool_def(action=\"checkout\", name=...)", toolManifestFile, rel)
 	}
@@ -208,7 +211,7 @@ func toolFolderRead(abs, rel string) (map[string]any, toolFolderManifest, error)
 	if strings.ContainsAny(m.Script, `/\`) {
 		return nil, m, fmt.Errorf("%s/%s: script is a filename in the folder, not a path", rel, toolManifestFile)
 	}
-	body, err := os.ReadFile(filepath.Join(abs, m.Script))
+	body, err := safefile.ReadFileIn(abs, filepath.Join(abs, m.Script))
 	if err != nil {
 		return nil, m, fmt.Errorf("%s/%s names the script %s, which is not in the folder", rel, toolManifestFile, m.Script)
 	}
@@ -251,18 +254,18 @@ func toolFolderRead(abs, rel string) (map[string]any, toolFolderManifest, error)
 	if m.ConfirmInChat {
 		args["confirm_in_chat"] = true
 	}
-	if notes, err := os.ReadFile(filepath.Join(abs, toolNotesFile)); err == nil {
+	if notes, err := safefile.ReadFileIn(abs, filepath.Join(abs, toolNotesFile)); err == nil {
 		args["notes"] = strings.TrimSpace(string(notes))
 	}
 	// Every other plain file beside the script is a helper it may import.
-	entries, _ := os.ReadDir(abs)
+	entries, _ := safefile.ReadDirIn(abs, abs)
 	var helpers []any
 	for _, e := range entries {
 		n := e.Name()
-		if e.IsDir() || strings.HasPrefix(n, ".") || n == toolManifestFile || n == toolNotesFile || n == m.Script {
+		if !e.Type().IsRegular() || strings.HasPrefix(n, ".") || n == toolManifestFile || n == toolNotesFile || n == m.Script {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(abs, n))
+		b, err := safefile.ReadFileIn(abs, filepath.Join(abs, n))
 		if err != nil {
 			return nil, m, err
 		}
@@ -454,7 +457,7 @@ func toolFingerprint(tt TempTool) string {
 // toolFolderStale says why publishing would undo a change made to the live
 // tool outside the folder, or nil when the folder holds the tool as it is.
 func toolFolderStale(abs, rel string, live TempTool) error {
-	base, err := os.ReadFile(filepath.Join(abs, toolFolderBaseFile))
+	base, err := safefile.ReadFileIn(abs, filepath.Join(abs, toolFolderBaseFile))
 	if err == nil && strings.TrimSpace(string(base)) == toolFingerprint(live) {
 		return nil
 	}

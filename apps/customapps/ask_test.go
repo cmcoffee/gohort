@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -251,4 +253,43 @@ func TestAnAnswerThatArrivesWhileNobodyWatchesSaysSo(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("bob was not told his answer was ready")
+}
+
+// The folders an app script's runs hand files into are cleared inside the
+// owner's workspace only: the script writes it, and an agent_files swapped
+// for a link to a host folder had every day-old entry there removed.
+func TestTheRunFoldersAreClearedInsideTheWorkspaceOnly(t *testing.T) {
+	prevWS := WorkspacesDir()
+	SetWorkspacesDir(t.TempDir())
+	t.Cleanup(func() { SetWorkspacesDir(prevWS) })
+	ws, err := EnsureWorkspaceDir("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	old := filepath.Join(outside, "photos")
+	os.MkdirAll(old, 0o700)
+	os.Chtimes(old, time.Now().Add(-48*time.Hour), time.Now().Add(-48*time.Hour))
+	if err := os.Symlink(outside, filepath.Join(ws, agentFilesFolder)); err != nil {
+		t.Skip("no symlinks here")
+	}
+	if _, _, err := agentFilesDir(AppSpec{Slug: "game", Owner: "alice"}); err == nil {
+		t.Error("made a run folder through a link out of the workspace")
+	}
+	if _, err := os.Stat(old); err != nil {
+		t.Error("the clearing removed a folder outside the workspace")
+	}
+
+	// A real folder: old runs cleared, a new one made.
+	os.Remove(filepath.Join(ws, agentFilesFolder))
+	stale := filepath.Join(ws, agentFilesFolder, "game-old")
+	os.MkdirAll(stale, 0o700)
+	os.Chtimes(stale, time.Now().Add(-48*time.Hour), time.Now().Add(-48*time.Hour))
+	dir, rel, err := agentFilesDir(AppSpec{Slug: "game", Owner: "alice"})
+	if err != nil || !strings.HasPrefix(rel, agentFilesFolder+"/game-") {
+		t.Fatalf("%q %q %v", dir, rel, err)
+	}
+	if _, err := os.Stat(stale); err == nil {
+		t.Error("a day-old run folder was not cleared")
+	}
 }

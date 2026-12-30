@@ -41,6 +41,7 @@ import (
 	"github.com/cmcoffee/gohort/core/appcheck"
 	"github.com/cmcoffee/gohort/core/apppage"
 	"github.com/cmcoffee/gohort/core/recquery"
+	"github.com/cmcoffee/gohort/core/safefile"
 	"github.com/cmcoffee/gohort/tools/appscript"
 )
 
@@ -170,7 +171,7 @@ func (t *chatTurn) checkoutFolder(args map[string]any) (string, error) {
 // the folder has no checks.json or it does not read: a publish without one
 // keeps the app's own checks, so nothing was taken away.
 func checksOf(dir string) (map[string]string, bool) {
-	b, err := os.ReadFile(filepath.Join(dir, "checks.json"))
+	b, err := safefile.ReadFileIn(dir, filepath.Join(dir, "checks.json"))
 	if err != nil {
 		return nil, false
 	}
@@ -455,11 +456,17 @@ func writeAppFolderOwned(abs string, spec AppSpec, assets map[string][]byte, bas
 		return out, fmt.Errorf("app %q has no editable sections stored (it predates them): use app_def get / update for it", spec.Slug)
 	}
 	write := func(name string, data []byte) error {
+		// Through the folder's root, replacing a link at the name rather
+		// than writing through it: a run writes this folder, and a link
+		// planted at app.json would otherwise have this overwrite its target.
 		p := filepath.Join(abs, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		if err := os.MkdirAll(abs, 0o755); err != nil {
 			return err
 		}
-		return os.WriteFile(p, data, 0o644)
+		if err := safefile.MkdirAllIn(abs, filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+		return safefile.WriteFileIn(abs, p, data, 0o644)
 	}
 	pages := 0
 	for i, sec := range sections {
@@ -524,7 +531,7 @@ func writeAppFolderOwned(abs string, spec AppSpec, assets map[string][]byte, bas
 			return out, err
 		}
 	} else {
-		os.Remove(filepath.Join(abs, appFolderBaseFile))
+		safefile.RemoveIn(abs, filepath.Join(abs, appFolderBaseFile))
 	}
 	// What the app owns: its agents, pipelines, machines and tools (app_owned.go).
 	if owned == nil {
@@ -660,12 +667,15 @@ func (t *chatTurn) appFolderScaffold(abs, rel string, args map[string]any) (stri
 		return "", errors.New("no app by that id; to start a new one, pass name")
 	}
 	files, _ := appFolderStarterFiles(name, stringArg(args, "slug"), stringArg(args, "description"))
+	if err := os.MkdirAll(abs, 0o755); err != nil {
+		return "", err
+	}
 	for f, data := range files {
 		p := filepath.Join(abs, f)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		if err := safefile.MkdirAllIn(abs, filepath.Dir(p), 0o755); err != nil {
 			return "", err
 		}
-		if err := os.WriteFile(p, data, 0o644); err != nil {
+		if err := safefile.WriteFileIn(abs, p, data, 0o644); err != nil {
 			return "", err
 		}
 	}
@@ -695,7 +705,10 @@ func appFolderScriptFile(abs, name string, isAction bool) string {
 // appFolderRead loads a folder into app_def's create/update arguments.
 func (t *chatTurn) appFolderRead(abs, rel string) (map[string]any, appFolderManifest, error) {
 	var m appFolderManifest
-	raw, err := os.ReadFile(filepath.Join(abs, "app.json"))
+	// Every file is read through the folder's root: a run writes this
+	// folder, and a file there that is a link would put whatever it named
+	// into the published app.
+	raw, err := safefile.ReadFileIn(abs, filepath.Join(abs, "app.json"))
 	if err != nil {
 		return nil, m, fmt.Errorf("no app.json in %s: start one with app_def(action=\"checkout\", name=...)", rel)
 	}
@@ -713,7 +726,7 @@ func (t *chatTurn) appFolderRead(abs, rel string) (map[string]any, appFolderMani
 		if err != nil {
 			return "", err
 		}
-		b, err := os.ReadFile(p)
+		b, err := safefile.ReadFileIn(abs, p)
 		if err != nil {
 			return "", fmt.Errorf("%s/app.json names %s, which is not in the folder", rel, f)
 		}
@@ -812,7 +825,9 @@ func (t *chatTurn) appFolderRead(abs, rel string) (map[string]any, appFolderMani
 	libs := map[string]any{}
 	files, _ := filepath.Glob(filepath.Join(abs, "lib", "*.py"))
 	for _, p := range files {
-		b, err := os.ReadFile(p)
+		// Through the folder's root: a lib file that is a link would put
+		// whatever it named into the published app.
+		b, err := safefile.ReadFileIn(abs, p)
 		if err != nil {
 			return nil, m, err
 		}
@@ -872,14 +887,14 @@ func (t *chatTurn) appFolderRead(abs, rel string) (map[string]any, appFolderMani
 	}
 	// checks.json is the app's checks; absent keeps the app's own, and a
 	// file that does not parse is refused rather than read as none.
-	if b, err := os.ReadFile(filepath.Join(abs, "checks.json")); err == nil {
+	if b, err := safefile.ReadFileIn(abs, filepath.Join(abs, "checks.json")); err == nil {
 		list, err := appFolderChecks(b)
 		if err != nil {
 			return nil, appFolderManifest{}, fmt.Errorf("%s/checks.json %v", rel, err)
 		}
 		args["checks"] = list
 	}
-	if notes, err := os.ReadFile(filepath.Join(abs, "NOTES.md")); err == nil {
+	if notes, err := safefile.ReadFileIn(abs, filepath.Join(abs, "NOTES.md")); err == nil {
 		args["notes"] = strings.TrimSpace(string(notes))
 	}
 	return args, m, nil
@@ -972,7 +987,7 @@ func (t *chatTurn) publishAppFolder(abs, rel string, o folderPublish) (string, e
 	// the folder and the live app keep one copy.
 	if n := strings.TrimSpace(o.notes); n != "" && appNotesIsStarter(stringArg(in, "notes"), m.Name) {
 		in["notes"] = n
-		os.WriteFile(filepath.Join(abs, "NOTES.md"), []byte(n+"\n"), 0o644)
+		safefile.WriteFileIn(abs, filepath.Join(abs, "NOTES.md"), []byte(n+"\n"), 0o644)
 	}
 	// Notes the folder holds as the live app has them are not a change, and
 	// are not sent: the length cap is for notes being written. An app whose
@@ -1017,7 +1032,7 @@ func (t *chatTurn) publishAppFolder(abs, rel string, o folderPublish) (string, e
 				Log("[app-folder] %s/%s: the folder could not be brought up to what was installed: %v", t.user, m.Slug, err)
 			}
 		}
-		os.WriteFile(filepath.Join(abs, appFolderBaseFile), []byte(appLiveFingerprint(saved)), 0o644)
+		safefile.WriteFileIn(abs, filepath.Join(abs, appFolderBaseFile), []byte(appLiveFingerprint(saved)), 0o644)
 		var prev *AppSpec
 		if exists {
 			prev = &live
@@ -1029,7 +1044,9 @@ func (t *chatTurn) publishAppFolder(abs, rel string, o folderPublish) (string, e
 	var saved, refused []string
 	for _, p := range assets {
 		name := filepath.Base(p)
-		data, err := os.ReadFile(p)
+		// Through the folder's root: an asset that is a link would serve
+		// whatever it named from the app.
+		data, err := safefile.ReadFileIn(abs, p)
 		if err != nil {
 			continue
 		}
@@ -1137,7 +1154,7 @@ func (t *chatTurn) saveAppScreenshot(slug string, shot []byte) string {
 		rel = slug + ".app/" + appScreenshotFile
 	}
 	p, err := ResolveWorkspacePath(ws, rel)
-	if err != nil || os.MkdirAll(filepath.Dir(p), 0o755) != nil || os.WriteFile(p, shot, 0o644) != nil {
+	if err != nil || safefile.MkdirAllIn(ws, filepath.Dir(p), 0o755) != nil || safefile.WriteFileIn(ws, p, shot, 0o644) != nil {
 		return ""
 	}
 	return rel
@@ -1174,7 +1191,7 @@ func appLiveFingerprint(spec AppSpec) string {
 // the live app outside it, or nil when the folder holds the live app as it
 // is (it was checked out from it, or last published to it).
 func appFolderStale(abs, rel string, live AppSpec) error {
-	base, err := os.ReadFile(filepath.Join(abs, appFolderBaseFile))
+	base, err := safefile.ReadFileIn(abs, filepath.Join(abs, appFolderBaseFile))
 	if err == nil && strings.TrimSpace(string(base)) == appLiveFingerprint(live) {
 		return nil
 	}

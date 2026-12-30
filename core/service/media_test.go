@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -567,5 +568,34 @@ func TestASpeechCallWaitsForTheFirstByteAsLongAsAsked(t *testing.T) {
 	long := media.WithFirstByteWait(context.Background(), 5*time.Second)
 	if _, _, err := speakVia(long, "local-speech", "Hi.", "af_nova"); err != nil {
 		t.Errorf("a server given longer: %v", err)
+	}
+}
+
+// A made song or clip is written only as a new file inside the workspace.
+// The name was checked as free (ResolveWorkspacePath refuses a link there),
+// but a run in the sandbox writes the same folder and can put a link at the
+// name, or swap a folder on the way, before the write: neither is written
+// through, and a name taken in between reads as taken, so the next is tried.
+func TestMadeMediaIsNeverWrittenThroughALink(t *testing.T) {
+	ws, outside := t.TempDir(), t.TempDir()
+	planted := filepath.Join(outside, "planted")
+	if err := os.Symlink(planted, filepath.Join(ws, "song.mp3")); err != nil {
+		t.Skip("no symlinks here")
+	}
+	if err := createNewIn(ws, filepath.Join(ws, "song.mp3"), mp3ish); !os.IsExist(err) {
+		t.Errorf("a link at the name: %v, want a name-taken error", err)
+	}
+	os.Symlink(outside, filepath.Join(ws, "sub"))
+	if err := createNewIn(ws, filepath.Join(ws, "sub", "song.mp3"), mp3ish); err == nil {
+		t.Error("wrote through a folder that is a link out")
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Errorf("written outside the workspace: %v", entries)
+	}
+	if err := createNewIn(ws, filepath.Join(ws, "song-2.mp3"), mp3ish); err != nil {
+		t.Errorf("a free name: %v", err)
+	}
+	if err := createNewIn(ws, filepath.Join(ws, "song-2.mp3"), mp3ish); !os.IsExist(err) {
+		t.Errorf("a name taken since: %v, want a name-taken error", err)
 	}
 }

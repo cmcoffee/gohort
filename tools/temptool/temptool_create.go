@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 // captureExportScript populates t.ScriptBody (+ ScriptName/CanonicalScriptName)
@@ -31,7 +32,9 @@ func captureExportScript(t *TempTool, owner string) {
 	if len(present) != 1 || strings.ContainsAny(present[0], "/\\") {
 		return
 	}
-	content, err := os.ReadFile(filepath.Join(dir, present[0]))
+	// Through the workspace's root: the script is a workspace file, and one
+	// that is a link would pull whatever it named into the exported tool.
+	content, err := safefile.ReadFileIn(dir, filepath.Join(dir, present[0]))
 	if err != nil || len(content) == 0 {
 		return
 	}

@@ -350,11 +350,13 @@ func (t *mediaTool) RunWithSession(args map[string]any, sess *ToolSession) (stri
 		if err != nil {
 			return "", err
 		}
-		if _, err := os.Stat(abs); os.IsNotExist(err) {
-			if err := os.WriteFile(abs, data, 0o644); err != nil {
-				return "", err
-			}
+		// Created new and through the workspace's root, or the next name: a
+		// link waiting at the name (dangling, so it reads as free) or on the
+		// way is never written through.
+		if err := createNewIn(sess.WorkspaceDir, abs, data); err == nil {
 			break
+		} else if !os.IsExist(err) {
+			return "", err
 		}
 		rel = fmt.Sprintf("%s-%d%s", kind, i, ext)
 	}
