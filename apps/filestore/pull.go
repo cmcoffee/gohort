@@ -37,6 +37,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/diskguard"
 	"github.com/cmcoffee/gohort/core/pathhold"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 // defaultPullSubpath is the part of a folder a pull takes when the admin did not
@@ -120,6 +121,10 @@ type pullJob struct {
 	// (noteChanged). Nil in a test that only copies.
 	db Database
 
+	// srcRoot and destRoot are the two stores' folders, resolved, which
+	// every read and write of the copy goes through (run sets them).
+	srcRoot, destRoot string
+
 	// What there is to copy. Atomic: the copy sets them as it measures, and
 	// the progress line reads them from the page's request at the same time.
 	totalFiles, totalBytes atomic.Int64
@@ -198,6 +203,15 @@ func (p *pullJob) run(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Both stores are read and written through their own folders as roots:
+	// a store granted to an app's sandbox can have a folder in it swapped
+	// for a link at any moment, and a pull would otherwise copy what the
+	// link named, or write wherever it led.
+	srcRoot, err := SubRoot(p.src.Path, "")
+	if err != nil {
+		return "", err
+	}
+	p.srcRoot, p.destRoot = srcRoot, destRoot
 	if !isDir {
 		return p.runFile(ctx, from, destRoot)
 	}
@@ -226,14 +240,14 @@ func (p *pullJob) run(ctx context.Context) (string, error) {
 		return "", err
 	}
 
-	os.RemoveAll(staging) // what a crashed earlier pull left
-	if err := os.MkdirAll(staging, 0o755); err != nil {
+	safefile.RemoveAllIn(destRoot, staging) // what a crashed earlier pull left
+	if err := safefile.MkdirAllIn(destRoot, staging, 0o755); err != nil {
 		return "", fmt.Errorf("cannot make the staging folder in %s: %w", p.dest.Name, err)
 	}
 	ok := false
 	defer func() {
 		if !ok {
-			os.RemoveAll(staging)
+			safefile.RemoveAllIn(destRoot, staging)
 		}
 		p.dest.wrote()
 	}()
@@ -249,7 +263,7 @@ func (p *pullJob) run(ctx context.Context) (string, error) {
 		to := filepath.Join(staging, rel)
 		switch {
 		case d.IsDir():
-			return os.MkdirAll(to, 0o755)
+			return safefile.MkdirAllIn(destRoot, to, 0o755)
 		case d.Type().IsRegular():
 			return p.copyFile(ctx, path, to)
 		default:
@@ -266,7 +280,7 @@ func (p *pullJob) run(ctx context.Context) (string, error) {
 		}
 		return "", fmt.Errorf("copying %s into %s stopped, and nothing was kept: %w", p.item, p.dest.Name, err)
 	}
-	_, statErr := os.Stat(final)
+	_, statErr := os.Lstat(final)
 	exists := statErr == nil
 	merged := ""
 	switch {
@@ -275,22 +289,22 @@ func (p *pullJob) run(ctx context.Context) (string, error) {
 		// same folder: add to it. New files arrive, a file of the same path is
 		// updated, and nothing already here is removed, so a file the
 		// source has since expired stays.
-		added, updated, err := mergeInto(staging, final)
+		added, updated, err := mergeInto(destRoot, staging, final)
 		if err != nil {
 			return "", fmt.Errorf("adding to %s in %s stopped partway (%d added, %d updated so far): %w", p.item, p.dest.Name, added, updated, err)
 		}
-		os.RemoveAll(staging)
+		safefile.RemoveAllIn(destRoot, staging)
 		merged = fmt.Sprintf(" Added to the copy already there: %d new, %d updated, nothing removed.", added, updated)
 	case exists:
 		old := filepath.Join(destRoot, ".replaced-"+p.item)
-		os.RemoveAll(old)
-		if err := os.Rename(final, old); err != nil {
+		safefile.RemoveAllIn(destRoot, old)
+		if err := safefile.RenameIn(destRoot, final, old); err != nil {
 			return "", fmt.Errorf("could not move the old %s aside: %w", p.item, err)
 		}
-		defer os.RemoveAll(old)
+		defer safefile.RemoveAllIn(destRoot, old)
 		fallthrough
 	default:
-		if err := os.Rename(staging, final); err != nil {
+		if err := safefile.RenameIn(destRoot, staging, final); err != nil {
 			return "", fmt.Errorf("could not move the copy into place: %w", err)
 		}
 	}
@@ -310,8 +324,9 @@ func (p *pullJob) run(ctx context.Context) (string, error) {
 
 // mergeInto moves every file under staging to the same place under final,
 // replacing a file already at that path and leaving everything else in final
-// alone. Each file arrives whole: a rename on the same disk.
-func mergeInto(staging, final string) (added, updated int, err error) {
+// alone. Each file arrives whole: a rename on the same disk, through root, so
+// a folder in final left as a link is never written through.
+func mergeInto(root, staging, final string) (added, updated int, err error) {
 	err = filepath.WalkDir(staging, func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {
 			return werr
@@ -319,7 +334,7 @@ func mergeInto(staging, final string) (added, updated int, err error) {
 		rel, _ := filepath.Rel(staging, path)
 		to := filepath.Join(final, rel)
 		if d.IsDir() {
-			return os.MkdirAll(to, 0o755)
+			return safefile.MkdirAllIn(root, to, 0o755)
 		}
 		if info, serr := os.Lstat(to); serr == nil {
 			if info.IsDir() {
@@ -329,7 +344,7 @@ func mergeInto(staging, final string) (added, updated int, err error) {
 		} else {
 			added++
 		}
-		return os.Rename(path, to)
+		return safefile.RenameIn(root, path, to)
 	})
 	return added, updated, err
 }
@@ -356,17 +371,17 @@ func (p *pullJob) runFile(ctx context.Context, from, destRoot string) (string, e
 	if err := p.dest.roomFor(info.Size()); err != nil {
 		return "", err
 	}
-	os.Remove(staging)
+	safefile.RemoveIn(destRoot, staging)
 	defer p.dest.wrote()
 	if err := p.copyFile(ctx, from, staging); err != nil {
-		os.Remove(staging)
+		safefile.RemoveIn(destRoot, staging)
 		if errors.Is(err, context.Canceled) {
 			return "", Error("stopped; nothing was kept in " + p.dest.Name)
 		}
 		return "", fmt.Errorf("copying %s into %s stopped, and nothing was kept: %w", p.item, p.dest.Name, err)
 	}
-	if err := os.Rename(staging, final); err != nil {
-		os.Remove(staging)
+	if err := safefile.RenameIn(destRoot, staging, final); err != nil {
+		safefile.RemoveIn(destRoot, staging)
 		return "", fmt.Errorf("could not move the copy into place: %w", err)
 	}
 	Log("[filestore.pull] %s copied file %s from %s into %s: %s", p.user, p.item, p.src.Name, p.dest.Name, HumanSize(info.Size()))
@@ -375,13 +390,16 @@ func (p *pullJob) runFile(ctx context.Context, from, destRoot string) (string, e
 
 // copyFile copies one file in chunks, counting as it goes so a large file
 // still moves the progress line, and stopping with the context.
+//
+// Both ends open through their store's folder (run sets the roots): a link
+// at either end, or on the way, is not followed.
 func (p *pullJob) copyFile(ctx context.Context, from, to string) error {
-	in, err := os.Open(from)
+	in, err := safefile.OpenIn(p.srcRoot, from)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	out, err := safefile.OpenFileIn(p.destRoot, to, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		return err
 	}

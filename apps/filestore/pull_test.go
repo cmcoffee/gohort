@@ -366,3 +366,42 @@ func TestThePullToolNamesFoldersWithoutWalkingThem(t *testing.T) {
 	}
 	t.Fatal("no pull tool")
 }
+
+// A pull never writes through a link in the destination, nor copies what a
+// link in the source names: either store may be one an app's sandbox writes,
+// and a folder there can be swapped for a link after any check.
+func TestAPullNeverGoesThroughALink(t *testing.T) {
+	app, _, analysis := pullFixture(t)
+	outside := t.TempDir()
+	os.MkdirAll(filepath.Join(outside, "node2"), 0o755)
+
+	// The copy already there has a folder that is now a link out.
+	os.MkdirAll(filepath.Join(analysis.Path, "CASE-1"), 0o755)
+	if err := os.Symlink(filepath.Join(outside, "node2"), filepath.Join(analysis.Path, "CASE-1", "node2")); err != nil {
+		t.Fatal(err)
+	}
+	job, _ := app.pullJobFor(analysis, "CASE-1", "alice", false)
+	if _, err := job.run(context.Background()); err == nil {
+		t.Error("a merge into a folder that is a link went ahead")
+	}
+	if entries, _ := os.ReadDir(filepath.Join(outside, "node2")); len(entries) != 0 {
+		t.Errorf("written through the link: %d entries outside the store", len(entries))
+	}
+
+	// A file in the source, a link by the time it is opened.
+	secret := filepath.Join(outside, "secret.txt")
+	os.WriteFile(secret, []byte("the server's own"), 0o644)
+	src, _ := analysis.pullSource(app.DB)
+	at := filepath.Join(src.Path, "CASE-1", "prepared", "app.log")
+	os.Remove(at)
+	os.Symlink(secret, at)
+	job, _ = app.pullJobFor(analysis, "CASE-1", "alice", true)
+	job.srcRoot, job.destRoot = src.Path, analysis.Path
+	staged := filepath.Join(analysis.Path, "taken.log")
+	if err := job.copyFile(context.Background(), at, staged); err == nil {
+		t.Error("a link in the source was opened")
+	}
+	if b, _ := os.ReadFile(staged); strings.Contains(string(b), "server's own") {
+		t.Error("what the link named was copied into the store")
+	}
+}
