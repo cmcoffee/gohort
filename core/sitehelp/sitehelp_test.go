@@ -15,15 +15,18 @@ import (
 func fresh(t *testing.T) {
 	t.Helper()
 	mu.Lock()
-	prevSources, prevGen, prevBuilt := sources, gen, built
+	prevSources, prevGen, prevBuilt, prevVecOf := sources, gen, built, vecOf
 	sources, gen, built, index, terms, vectors = nil, gen+1, -1, nil, nil, nil
+	// The embedding cache too: kept, a test run a second time (-count) found
+	// every text already embedded and waited for an embedder never called.
+	vecOf = map[string][]float32{}
 	mu.Unlock()
 	prevDoc, prevQuery := embedDoc, embedQuery
 	noEmbedder := func(context.Context, string) ([]float32, error) { return nil, errors.New("no embedder") }
 	embedDoc, embedQuery = noEmbedder, noEmbedder
 	t.Cleanup(func() {
 		mu.Lock()
-		sources, gen, built = prevSources, prevGen+1, prevBuilt
+		sources, gen, built, vecOf = prevSources, prevGen+1, prevBuilt, prevVecOf
 		mu.Unlock()
 		embedDoc, embedQuery = prevDoc, prevQuery
 	})
@@ -112,8 +115,23 @@ func TestSearchGoesByMeaningOnceEveryPlaceIsEmbedded(t *testing.T) {
 		}
 		return []float32{0, 1}
 	}
+	// Held until the first search has run: the embedding runs in the
+	// background, and a fast machine finished it before that search, which
+	// then found by meaning what this asserts it cannot yet.
+	release := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release) // a failed first check still lets the embedder go
+		}
+	})
 	embedded := make(chan struct{}, 8)
-	embedDoc = func(_ context.Context, s string) ([]float32, error) { embedded <- struct{}{}; return vec(s), nil }
+	embedDoc = func(_ context.Context, s string) ([]float32, error) {
+		<-release
+		embedded <- struct{}{}
+		return vec(s), nil
+	}
 	embedQuery = func(_ context.Context, s string) ([]float32, error) { return vec(s), nil }
 	Register("admin", places(
 		Entry{Area: "Administrator", Title: "Spending by Person", Purpose: "Caps on what each person spends."},
@@ -122,6 +140,7 @@ func TestSearchGoesByMeaningOnceEveryPlaceIsEmbedded(t *testing.T) {
 	if hits := Search(context.Background(), "where is the budget limit", 5); len(hits) != 0 {
 		t.Fatalf("before the embedder is done, no word matches, got %v", hits)
 	}
+	close(release)
 	<-embedded
 	<-embedded
 	for i := 0; i < 100; i++ {
