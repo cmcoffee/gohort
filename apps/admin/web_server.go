@@ -108,7 +108,7 @@ func webServerSection() ui.Section {
 		Subtitle: "Where gohort listens, HTTPS, and who may reach the admin pages. The address, HTTPS and the app limit apply when the service restarts; the two address lists apply at once.",
 		Detail: "These are the [web] settings in gohort.ini, the same ones gohort --setup edits.\n\n" +
 			"HTTPS: give a certificate and its key (PEM files on this machine), or choose a self-signed certificate, which browsers warn about. The files are checked before saving, so a certificate that does not load cannot stop the server coming back after its restart. Behind a reverse proxy that handles HTTPS, leave both off and list the proxy under Trusted proxies.\n\n" +
-			"Trusted proxies: reverse proxies whose forwarding headers (X-Forwarded-For, X-Forwarded-Proto) are believed, besides this machine itself. A proxy on another machine left off this list makes every visitor look like the proxy: one address for the login lockout and the admin addresses, and the sign-in cookie loses its HTTPS-only flag.\n\n" +
+			"Trusted proxies: reverse proxies whose forwarding headers (X-Forwarded-For, X-Forwarded-Proto) are believed. Left blank, this machine is the proxy. Once set, the list is the whole of it: a proxy on this machine is believed only if 127.0.0.1 is listed, because anything running here (a script, a command) also reaches gohort from this machine. A proxy left off the list makes every visitor look like the proxy: one address for the login lockout and the admin addresses, and the sign-in cookie loses its HTTPS-only flag.\n\n" +
 			"Admin addresses: when set, the admin pages answer only these addresses or ranges. A save that leaves out the address you are on now is refused, so it cannot lock you out.",
 		Body: ui.FormPanel{
 			Source:      webServerSource,
@@ -131,7 +131,7 @@ func webServerSection() ui.Section {
 					Help: "How many apps may run a job at the same time; the rest wait their turn. Applies on restart."},
 				{Field: "trusted_proxies", Label: "Trusted proxies", Type: "text",
 					Placeholder: "addresses or ranges",
-					Help:        "Reverse proxies whose forwarding headers are believed, as addresses or ranges, comma-separated. This machine is always trusted. Each must add the client address to X-Forwarded-For (nginx: $proxy_add_x_forwarded_for) or set it: one that passes the client's own header on lets the client pick its address. Applies at once."},
+					Help:        "Reverse proxies whose forwarding headers are believed, as addresses or ranges, comma-separated. Blank believes this machine only; once set, list 127.0.0.1 too if a proxy runs here. Each must add the client address to X-Forwarded-For (nginx: $proxy_add_x_forwarded_for) or set it: one that passes the client's own header on lets the client pick its address. Applies at once."},
 				{Field: "admin_allowed_ips", Label: "Admin addresses", Type: "text",
 					Placeholder: "addresses or ranges; blank for any",
 					Help:        "Addresses or ranges allowed to reach the admin pages, comma-separated. Blank allows any signed-in administrator. Applies at once."},

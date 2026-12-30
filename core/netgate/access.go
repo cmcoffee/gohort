@@ -151,12 +151,37 @@ func trustedProxy(ip net.IP) bool {
 	}
 	list := ""
 	if TrustedProxiesFunc != nil {
-		list = strings.TrimSpace(TrustedProxiesFunc())
+		list = TrustedProxiesFunc()
 	}
-	if list == "" {
+	return proxyTrustedUnder(parseProxyList(list), ip)
+}
+
+// parseProxyList reads a trusted_proxies value for proxyTrustedUnder: nil
+// when nothing is listed, which is the case that trusts loopback.
+func parseProxyList(list string) []*net.IPNet {
+	if strings.TrimSpace(list) == "" {
+		return nil
+	}
+	nets := parseCIDRList(list)
+	if nets == nil {
+		// Set, with nothing that parses: trusts no one, loopback included.
+		nets = []*net.IPNet{}
+	}
+	return nets
+}
+
+// proxyTrustedUnder is the one rule for whether ip is a proxy to believe:
+// loopback when nothing is listed, otherwise only what is listed. The live
+// reading and a settings page's preview both go through it, or a preview
+// could pass a list the live reading then locks its saver out with.
+func proxyTrustedUnder(nets []*net.IPNet, ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	if nets == nil {
 		return ip.IsLoopback()
 	}
-	for _, n := range parseCIDRList(list) {
+	for _, n := range nets {
 		if n.Contains(ip) {
 			return true
 		}
@@ -202,25 +227,13 @@ func noteUnforwarded(r *http.Request) {
 }
 
 // ClientIPTrusting is ClientIP as it would read with proxies (a
-// comma-separated list of addresses or ranges, loopback always believed) as
-// the trusted proxies: for a settings page checking that a change to the
-// proxy list or the admin addresses would not lock out the person making it.
+// comma-separated list of addresses or ranges; empty trusts loopback, as the
+// live reading does) as the trusted proxies: for a settings page checking
+// that a change to the proxy list or the admin addresses would not lock out
+// the person making it.
 func ClientIPTrusting(r *http.Request, proxies string) net.IP {
-	nets := parseCIDRList(proxies)
-	return clientIP(r, func(ip net.IP) bool {
-		if ip == nil {
-			return false
-		}
-		if ip.IsLoopback() {
-			return true
-		}
-		for _, n := range nets {
-			if n.Contains(ip) {
-				return true
-			}
-		}
-		return false
-	})
+	nets := parseProxyList(proxies)
+	return clientIP(r, func(ip net.IP) bool { return proxyTrustedUnder(nets, ip) })
 }
 
 // AddressListAllows reports whether ip is in list (comma-separated addresses

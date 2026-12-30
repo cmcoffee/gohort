@@ -67,6 +67,22 @@ func TestTheClientAddressUnderAProxyListNotYetSaved(t *testing.T) {
 	if !AddressListAllows("", ip) || !AddressListAllows("198.51.100.0/24", ip) || AddressListAllows("192.168.1.0/24", ip) {
 		t.Error("an admin list read wrong")
 	}
+	// The preview reads loopback as the live reading will once the list is
+	// saved: a list that leaves out a proxy on this machine shows its saver
+	// as 127.0.0.1, so the lockout check catches it before the save does.
+	local := httptest.NewRequest("GET", "/", nil)
+	local.RemoteAddr = "127.0.0.1:5000"
+	local.Header.Set("X-Forwarded-For", "198.51.100.7")
+	for list, want := range map[string]string{"": "198.51.100.7", "10.0.0.5": "127.0.0.1", "10.0.0.5, 127.0.0.1": "198.51.100.7"} {
+		if got := ClientIPTrusting(local, list).String(); got != want {
+			t.Errorf("preview under %q: %s, want %s", list, got, want)
+		}
+		l := list
+		TrustedProxiesFunc = func() string { return l }
+		if got := ClientIP(local).String(); got != want {
+			t.Errorf("live under %q: %s, want %s", list, got, want)
+		}
+	}
 }
 
 // A listed proxy whose request names no client is warned about once; a
@@ -122,6 +138,9 @@ func TestLoopbackIsBelievedOnlyWhenListedOrNothingIs(t *testing.T) {
 		{"10.0.0.5", "127.0.0.1", false},
 		{"10.0.0.5, 127.0.0.1", "198.51.100.7", true},
 		{"10.0.0.5, 127.0.0.0/8", "198.51.100.7", true},
+		// Set, with nothing that reads as an address: trusts no one, not
+		// the loopback an empty list would.
+		{"not-an-address", "127.0.0.1", false},
 	} {
 		list := c.list
 		TrustedProxiesFunc = func() string { return list }

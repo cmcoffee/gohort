@@ -609,7 +609,7 @@ func setup_fuzz() {
 	webmenu.ShowWhen(func() bool { return webAdminUser != "" })
 	webmenu.IntVar(&webMaxLoginAttempts, "Max Login Attempts", webMaxLoginAttempts, "Failed login attempts at one account from one address before a lockout.", 1, 100)
 	webmenu.StringVar(&webAdminIPs, "Admin Allowed IPs", webAdminIPs, "Comma-separated CIDR/IP allowlist for /admin (empty = no IP restriction). Reaching it from this machine (an SSH tunnel) needs 127.0.0.1 listed.")
-	webmenu.StringVar(&webTrustedProxies, "Trusted Proxies", webTrustedProxies, "Comma-separated CIDR/IP of reverse proxies on OTHER hosts whose X-Forwarded-For is believed (a proxy on this machine always is). Empty = none.")
+	webmenu.StringVar(&webTrustedProxies, "Trusted Proxies", webTrustedProxies, "Comma-separated CIDR/IP of reverse proxies whose X-Forwarded-For is believed. Empty = a proxy on this machine only; once set, list 127.0.0.1 too if a proxy runs here.")
 
 	authmenu, _ := BuildAuthSetup(global.db)
 	webmenu.Options("Manage Additional Users", authmenu, false)
@@ -921,11 +921,13 @@ max_concurrent = 1
 # 127.0.0.1) needs 127.0.0.1 in the list like any other address.
 admin_allowed_ips =
 
-# Comma-separated list of CIDRs / IPs of reverse proxies on OTHER
-# hosts (a load balancer, a Docker network, a remote nginx) whose
-# X-Forwarded-For and X-Forwarded-Proto are believed. A proxy on this
-# machine always is. Leave a remote proxy off and every client looks
-# like the proxy: one address for the login lockout and for
+# Comma-separated list of CIDRs / IPs of reverse proxies (a load
+# balancer, a Docker network, a remote nginx) whose X-Forwarded-For and
+# X-Forwarded-Proto are believed. Left empty, a proxy on this machine
+# is. Once set, the list is the whole of it: list 127.0.0.1 too if a
+# proxy also runs here, since anything running on this machine reaches
+# gohort from 127.0.0.1. Leave a proxy off and every client looks like
+# the proxy: one address for the login lockout and for
 # admin_allowed_ips, and the session cookie loses its Secure flag.
 # Example: "10.0.0.5, 172.18.0.0/16"
 trusted_proxies =
