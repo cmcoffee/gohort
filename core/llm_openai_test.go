@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/cmcoffee/gohort/core/flows"
 )
@@ -320,5 +321,44 @@ func TestTheTokenAfterThePrefix(t *testing.T) {
 		if got := tokenAfterPrefix(c.tokens, "Answer: ("); got != c.want {
 			t.Errorf("%q: %d, want %d", c.tokens, got, c.want)
 		}
+	}
+}
+
+// The prefix watch says where a request stops matching the closest earlier
+// one on its route, and nothing for one that extends it.
+func TestThePrefixWatchSaysWhereARequestStopsMatching(t *testing.T) {
+	var w prefixWatcher
+	body := func(tools string, msgs ...string) []byte {
+		var parts []string
+		for i, m := range msgs {
+			role := "user"
+			if i == 0 {
+				role = "system"
+			}
+			b, _ := json.Marshal(map[string]string{"role": role, "content": m})
+			parts = append(parts, string(b))
+		}
+		return []byte(`{"model":"local","tools":[` + tools + `],"messages":[` + strings.Join(parts, ",") + `]}`)
+	}
+	if got := w.note("main", body(`"t"`, "you are helpful", "hi")); got != "" {
+		t.Errorf("the first request had nothing to compare with: %q", got)
+	}
+	if got := w.note("main", body(`"t"`, "you are helpful", "hi", "more")); got != "" {
+		t.Errorf("a request that extends the last one reuses all of it: %q", got)
+	}
+	if got := w.note("side", body(`"x"`, "judge this")); got != "" {
+		t.Errorf("another route is not compared: %q", got)
+	}
+	got := w.note("main", body(`"t"`, "you are helpful", "hi", "MORE", "again"))
+	if !strings.Contains(got, "2 of 4 messages match") || !strings.Contains(got, "message 3 (user)") || !strings.Contains(got, `was "`) {
+		t.Errorf("a changed third message is named: %q", got)
+	}
+	if got := w.note("main", body(`"t2"`, "you are helpful", "hi", "more", "again")); !strings.Contains(got, "tool list or template settings differ") {
+		t.Errorf("a changed tool list reuses nothing: %q", got)
+	}
+	// The cut 30 bytes back from char 60 lands in the second byte of the
+	// accented letter.
+	if got := prefixAround([]byte(strings.Repeat("x", 29)+"\u00e9"+strings.Repeat("y", 40)), 60); !utf8.ValidString(got) {
+		t.Errorf("cut inside a character: %q", got)
 	}
 }

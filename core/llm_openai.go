@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cmcoffee/gohort/core/effort"
 	"github.com/cmcoffee/gohort/core/flows"
@@ -1987,6 +1988,123 @@ func (c *openAIClient) snoopRequest(body []byte, stream bool) {
 	}
 }
 
+// The prefix watch (debug log). A local server's prefix cache reuses a
+// request only as far as it matches an earlier one from the start, and
+// prefills the rest again, which is the wait before the first token. For
+// each request it says how far the request matched the closest of the last
+// few on its route and where the first difference is, so a prompt that
+// changes near its top shows in the log by the message that moved. Nothing
+// is logged for a request that extends an earlier one, whose whole prefix
+// is reusable.
+
+// prefixSeen is one request as the watch keeps it.
+type prefixSeen struct {
+	route string
+	// head is the tool list and template settings, which render before
+	// the messages: a change there reuses nothing.
+	head [32]byte
+	msgs []json.RawMessage
+}
+
+// prefixWatcher is the last prefixWatchKeep requests, all routes.
+type prefixWatcher struct {
+	mu   sync.Mutex
+	seen []prefixSeen
+}
+
+const prefixWatchKeep = 12
+
+var llmPrefixWatch prefixWatcher
+
+// logPrefixDivergence logs where body stops matching the closest earlier
+// request on route; run off the request's path.
+func logPrefixDivergence(provider, route string, body []byte) {
+	if said := llmPrefixWatch.note(route, body); said != "" {
+		Debug("[%s] prefix: %s", provider, said)
+	}
+}
+
+// note records body and says where it stops matching the closest earlier
+// request on route, "" when it extends one (or there is none to compare).
+func (w *prefixWatcher) note(route string, body []byte) string {
+	var req struct {
+		Messages []json.RawMessage `json:"messages"`
+		Tools    json.RawMessage   `json:"tools"`
+		Kwargs   json.RawMessage   `json:"chat_template_kwargs"`
+	}
+	if json.Unmarshal(body, &req) != nil || len(req.Messages) == 0 {
+		return ""
+	}
+	head := append(append([]byte{}, req.Tools...), 0)
+	cur := prefixSeen{route: route, head: sha256.Sum256(append(head, req.Kwargs...)), msgs: req.Messages}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var prev *prefixSeen
+	matched := -1
+	for i := len(w.seen) - 1; i >= 0; i-- {
+		s := &w.seen[i]
+		if s.route != route {
+			continue
+		}
+		m := 0
+		if s.head == cur.head {
+			for m < len(s.msgs) && m < len(cur.msgs) && bytes.Equal(s.msgs[m], cur.msgs[m]) {
+				m++
+			}
+		}
+		if m > matched {
+			p := *s
+			prev, matched = &p, m
+		}
+	}
+	w.seen = append(w.seen, cur)
+	if len(w.seen) > prefixWatchKeep {
+		w.seen = append([]prefixSeen(nil), w.seen[len(w.seen)-prefixWatchKeep:]...)
+	}
+	if prev == nil || matched == len(prev.msgs) || matched == len(cur.msgs) {
+		return ""
+	}
+	if prev.head != cur.head {
+		return fmt.Sprintf("route=%s: the tool list or template settings differ from the last request on this route, so nothing is reused (%d messages)", route, len(cur.msgs))
+	}
+	shared, total := 0, 0
+	for i, m := range cur.msgs {
+		if i < matched {
+			shared += len(m)
+		}
+		total += len(m)
+	}
+	was, now := prev.msgs[matched], cur.msgs[matched]
+	at := 0
+	for at < len(was) && at < len(now) && was[at] == now[at] {
+		at++
+	}
+	return fmt.Sprintf("route=%s: %d of %d messages match the closest earlier request (%d of %d chars), then message %d (%s) differs at char %d: was %q, now %q",
+		route, matched, len(cur.msgs), shared, total, matched+1, prefixRole(now), at, prefixAround(was, at), prefixAround(now, at))
+}
+
+// prefixRole is a raw message's role.
+func prefixRole(raw json.RawMessage) string {
+	var m struct {
+		Role string `json:"role"`
+	}
+	json.Unmarshal(raw, &m)
+	return m.Role
+}
+
+// prefixAround is a short piece of b from a little before at, cut between
+// characters.
+func prefixAround(b []byte, at int) string {
+	from, to := max(at-30, 0), min(at+50, len(b))
+	for from > 0 && !utf8.RuneStart(b[from]) {
+		from--
+	}
+	for to < len(b) && !utf8.RuneStart(b[to]) {
+		to++
+	}
+	return string(b[from:to])
+}
+
 // snoopOAIResponse logs the HTTP response details via Trace.
 func snoopOAIResponse(statusCode int, body []byte) {
 	if !TraceEnabled() {
@@ -2349,6 +2467,7 @@ func (c *openAIClient) chatViaOllamaNative(ctx context.Context, cfg ChatConfig, 
 	}
 
 	c.snoopRequest(body, false)
+	go logPrefixDivergence(c.provider(), routeForLog(cfg), body)
 
 	Debug("[ollama]: Sending request to %s/api/chat (tools=%d, body=%d bytes, think=%s, preserve_thinking=%v, json=%v)", c.api.Server, len(payload.Tools), len(body), fmtThink(cfg.Think), preserve, cfg.JSONMode)
 	req, err := c.api.NewRequestWithContext(ctx, "POST", "/api/chat")
@@ -2470,6 +2589,7 @@ func (c *openAIClient) chatStreamViaOllamaNative(ctx context.Context, cfg ChatCo
 	}
 
 	c.snoopRequest(body, true)
+	go logPrefixDivergence(c.provider(), routeForLog(cfg), body)
 
 	Debug("[ollama]: Sending stream request to %s/api/chat (tools=%d, body=%d bytes, think=%s, preserve_thinking=%v, json=%v)", c.api.Server, len(payload.Tools), len(body), fmtThink(cfg.Think), preserve, cfg.JSONMode)
 	req, err := c.api.NewRequestWithContext(ctx, "POST", "/api/chat")
@@ -2698,6 +2818,7 @@ func (c *openAIClient) Chat(ctx context.Context, messages []Message, opts ...Cha
 	body = overrideBody(ctx, body)
 
 	c.snoopRequest(body, false)
+	go logPrefixDivergence(c.provider(), routeForLog(cfg), body)
 
 	ctxDeadline := "none"
 	if d, ok := ctx.Deadline(); ok {
@@ -2950,6 +3071,7 @@ func (c *openAIClient) ChatStream(ctx context.Context, messages []Message, handl
 	body = overrideBody(ctx, body)
 
 	c.snoopRequest(body, true)
+	go logPrefixDivergence(c.provider(), routeForLog(cfg), body)
 
 	// Streaming per-read deadline. A slow FIRST token on a large /
 	// thinking generation is normal — prefill + reasoning happen before
