@@ -35,6 +35,13 @@ import (
 // a root that swallows every agent's workspace.
 const AgentWorkspacesDirName = ".agents"
 
+// AppHistoryDirName is the reserved directory under the workspaces root that
+// holds every app's history, <workspaces>/.app-history/<owner>/<slug>: beside
+// the user roots, never in one, as a run can write a user root and a
+// repository a run can write is one whose config can name a program for git
+// on the server to start.
+const AppHistoryDirName = ".app-history"
+
 // EnsureAgentWorkspaceDir returns the workspace for one agent of one user,
 // creating it if needed. Falls back to the user root when there is no agent id
 // — a turn with no agent (CLI, a bare tool call) keeps today's behavior.

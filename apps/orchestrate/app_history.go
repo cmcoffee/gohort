@@ -1,7 +1,7 @@
 package orchestrate
 
 // One history per app (docs/design/app-history.md), stage 1: every app has a
-// git repository of its folder, at <workspaces>/<owner>/.apps/<slug>, and
+// git repository of its folder, at <workspaces>/.app-history/<owner>/<slug>, and
 // every save writes the app's files into it. The live app stays what is
 // served; the repository is the record of the work, and a finished, tested
 // piece of it is a commit (app_history_commit.go).
@@ -29,9 +29,16 @@ import (
 	"github.com/cmcoffee/gohort/core/applocal"
 )
 
-// appHistoryDirName is the folder under an owner's workspaces root that holds
-// one repository per app.
-const appHistoryDirName = ".apps"
+// appHistoryDirName is the folder under the workspaces root that holds one
+// repository per owner and app. Beside the owners' folders, not in them: an
+// owner's folder is where their app scripts run, and git on the server runs
+// whatever filter or diff program a repository's config names.
+const appHistoryDirName = AppHistoryDirName
+
+// appHistoryOldDirName is where an owner's histories were kept before, in
+// their own folder: <workspaces>/<owner>/.apps/<slug>. One still there is
+// moved over the first time it is used (moveOldAppRepo).
+const appHistoryOldDirName = ".apps"
 
 func init() {
 	RegisterAppSpecSavedHook(func(s AppSpec) {
@@ -123,7 +130,121 @@ func appRepoDir(owner, slug string) (string, bool) {
 			return "", false
 		}
 	}
-	return filepath.Join(base, owner, appHistoryDirName, slug), true
+	dir := filepath.Join(base, appHistoryDirName, owner, slug)
+	moveOldAppRepo(base, owner, slug, dir)
+	return dir, true
+}
+
+// oldAppRepos is which histories have been looked for at the old place.
+var oldAppRepos struct {
+	sync.Mutex
+	checked map[string]bool
+}
+
+// moveOldAppRepo brings owner's app slug's history from the owner's own
+// folder, where it used to be kept, to dir: once per history, and only when
+// dir has none.
+//
+// Copied, not renamed. The owner's folder is read as a root, so a link left
+// in it leads nowhere outside, and of .git only what a history is made of is
+// taken: HEAD, the index, refs, objects and logs, and the record of saves
+// waiting. Its config is written new, and its hooks, info (attributes,
+// excludes), object alternates and anything else stay behind, since a run
+// in that folder could have written any of them. The copy is made beside
+// dir and renamed in, so a move that fails leaves no half a history; the old
+// one is removed after.
+func moveOldAppRepo(base, owner, slug, dir string) {
+	key := dir
+	oldAppRepos.Lock()
+	defer oldAppRepos.Unlock()
+	if oldAppRepos.checked[key] {
+		return
+	}
+	if oldAppRepos.checked == nil {
+		oldAppRepos.checked = map[string]bool{}
+	}
+	oldAppRepos.checked[key] = true
+	r, err := os.OpenRoot(filepath.Join(base, owner))
+	if err != nil {
+		return // no folder for the owner: nothing was kept there
+	}
+	defer r.Close()
+	old := filepath.Join(appHistoryOldDirName, slug)
+	if info, err := r.Lstat(old); err != nil || !info.IsDir() {
+		return
+	}
+	if _, err := os.Lstat(dir); err == nil {
+		Log("[app-history] %s/%s: a history is already at %s; the one left in the owner's folder is not moved", owner, slug, dir)
+		return
+	}
+	tmp := dir + ".moving"
+	os.RemoveAll(tmp)
+	if err := copyOldAppRepo(r.FS(), old, tmp); err != nil {
+		os.RemoveAll(tmp)
+		Log("[app-history] %s/%s: its history could not be moved out of the owner's folder: %v", owner, slug, err)
+		return
+	}
+	if err := os.Rename(tmp, dir); err != nil {
+		os.RemoveAll(tmp)
+		Log("[app-history] %s/%s: its history could not be moved out of the owner's folder: %v", owner, slug, err)
+		return
+	}
+	if err := r.RemoveAll(old); err != nil {
+		Log("[app-history] %s/%s: the old copy of its history could not be removed: %v", owner, slug, err)
+	}
+	r.Remove(appHistoryOldDirName) // only once it is empty
+	Log("[app-history] %s/%s: its history moved out of the owner's folder to %s", owner, slug, dir)
+}
+
+// appRepoGitKept is what of an old history's .git is taken by the move, by
+// its first part.
+var appRepoGitKept = map[string]bool{
+	"HEAD": true, "index": true, "packed-refs": true, "refs": true,
+	"objects": true, "logs": true, "gohort-pending.json": true,
+}
+
+// appRepoConfig is the config every moved history is given: git's own for a
+// repository it made, and nothing else.
+const appRepoConfig = "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n"
+
+// copyOldAppRepo copies the history at old in fsys to dst: the app's files
+// as they are, and of .git what appRepoGitKept names, objects/info aside.
+// Only folders and regular files: a link is not followed or copied.
+func copyOldAppRepo(fsys fs.FS, old, dst string) error {
+	err := fs.WalkDir(fsys, old, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(old, p)
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		if parts[0] == ".git" && len(parts) > 1 {
+			if !appRepoGitKept[parts[1]] || (parts[1] == "objects" && len(parts) > 2 && parts[2] == "info") {
+				if d.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
+			}
+		}
+		out := filepath.Join(dst, rel)
+		switch {
+		case d.IsDir():
+			return os.MkdirAll(out, 0o700)
+		case d.Type().IsRegular():
+			data, err := fs.ReadFile(fsys, p)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(out, data, 0o600)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(dst, ".git", "HEAD")); err != nil {
+		return fmt.Errorf("it has no .git/HEAD")
+	}
+	return os.WriteFile(filepath.Join(dst, ".git", "config"), []byte(appRepoConfig), 0o600)
 }
 
 // appGit is the git program, or "" when this machine has none.

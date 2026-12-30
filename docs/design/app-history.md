@@ -47,8 +47,13 @@ it is a commit there**, whoever made it.
 
 - The repository is the app's folder (the format `WriteAppFolder` writes:
   app.json, page.html, data/, actions/, lib/, assets/, NOTES.md,
-  checks.json), at `<workspaces>/<owner>/.apps/<slug>/`, outside any chat
-  workspace.
+  checks.json), at `<workspaces>/.app-history/<owner>/<slug>/`, outside
+  every folder a run can write. It used to be `<workspaces>/<owner>/.apps/<slug>/`,
+  in the owner's own folder, where their app scripts run: a script could
+  write the repository's `.git/config`, and git on the server runs the
+  filter or diff program a config names. A history still there is copied
+  over the first time it is used, with its config written new and its
+  hooks, attributes and object alternates left behind.
 - **Every save updates its files.** `SaveAppSpecAs` is the one place every
   save passes through (Builder's edits, an install, a revert, a maintainer,
   settings), so the saved app is written into the repository's working
@@ -406,7 +411,9 @@ stage it belongs to.
 
 ## Decisions (owner, 2026-11-17)
 
-1. **Where the repository lives:** `<workspaces>/<owner>/.apps/<slug>/`.
+1. **Where the repository lives:** `<workspaces>/<owner>/.apps/<slug>/`;
+   moved to `<workspaces>/.app-history/<owner>/<slug>/` (2026-12-30), out
+   of the folder the owner's app scripts run in.
 2. **Another save since Anvil started:** merged when it does not overlap,
    and Install goes ahead; only a real overlap stops it, shown as a
    conflict.

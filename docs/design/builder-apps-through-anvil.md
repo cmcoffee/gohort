@@ -40,7 +40,7 @@ One way of doing the work means one place to improve it.
 
 | Piece | Where |
 |---|---|
-| Each app's history repo, the folder both agents read | `apps/orchestrate/app_history.go` (`appRepoDir`), `<workspaces>/<owner>/.apps/<slug>` |
+| Each app's history repo, the folder both agents read | `apps/orchestrate/app_history.go` (`appRepoDir`), `<workspaces>/.app-history/<owner>/<slug>` |
 | An Anvil project for an app, opened on that repo | `apps/anvil/app_project.go` (`Source: sourceApp`, `AppSlug`) |
 | Installing a folder through every gate Builder's saves pass | `orchestrate.InstallAppFolder`, `CheckAppFolder` |
 | Anvil's loop run with no page open | `apps/anvil/eval.go` (`runEvalAgent`) |

@@ -48,6 +48,9 @@ func TestAgentsDirNameIsReserved(t *testing.T) {
 	if _, err := EnsureWorkspaceDir(AgentWorkspacesDirName); err == nil {
 		t.Fatal("a user root named .agents was allowed; it would swallow every agent workspace")
 	}
+	if _, err := EnsureWorkspaceDir(AppHistoryDirName); err == nil {
+		t.Fatal("a user root named .app-history was allowed; it would hold every app's history")
+	}
 }
 
 // Delegation carries the folder the delegator is working in AND whose it is,

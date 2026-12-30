@@ -46,7 +46,7 @@ func historyApp(scripts map[string]string) AppSpec {
 // takes its history with it.
 func TestEverySaveWritesTheAppIntoItsHistory(t *testing.T) {
 	ws := historyWorld(t)
-	dir := filepath.Join(ws, "alice", ".apps", "wx")
+	dir := filepath.Join(ws, AppHistoryDirName, "alice", "wx")
 
 	SaveAppSpec(historyApp(map[string]string{"now": "print('{}')"}))
 	if log, _ := appRepoGit(dir, "log", "--format=%an|%s"); strings.TrimSpace(log) != "alice|Start of Weather's history" {
@@ -91,7 +91,7 @@ func TestEverySaveWritesTheAppIntoItsHistory(t *testing.T) {
 // and its next bundle (what Anvil clones) carries live.
 func TestAnAppsHistoryIsOnItsLiveBranch(t *testing.T) {
 	ws := historyWorld(t)
-	dir := filepath.Join(ws, "alice", ".apps", "wx")
+	dir := filepath.Join(ws, AppHistoryDirName, "alice", "wx")
 	SaveAppSpec(historyApp(nil))
 	if b, _ := appRepoGit(dir, "symbolic-ref", "--short", "HEAD"); strings.TrimSpace(b) != "live" {
 		t.Fatalf("a new history is on %q", strings.TrimSpace(b))
@@ -131,7 +131,7 @@ func TestAnAppsHistoryIsOnItsLiveBranch(t *testing.T) {
 // An app with no history yet records nothing.
 func TestAnAdministratorsStopIsInTheAppsHistory(t *testing.T) {
 	ws := historyWorld(t)
-	dir := filepath.Join(ws, "alice", ".apps", "wx")
+	dir := filepath.Join(ws, AppHistoryDirName, "alice", "wx")
 	applocal.HistoryNote("alice", "wx", "root", "Switched off by an administrator")
 	if _, err := os.Stat(dir); err == nil {
 		t.Fatal("a note made a history for an app that has none")
@@ -160,7 +160,7 @@ func TestWithoutGitAnAppSavesAsAlways(t *testing.T) {
 	if saved.Updated == "" {
 		t.Fatal("the app was not saved")
 	}
-	if _, err := os.Stat(filepath.Join(ws, "alice", ".apps")); err == nil {
+	if _, err := os.Stat(filepath.Join(ws, AppHistoryDirName)); err == nil {
 		t.Error("a history was written without git")
 	}
 	if !strings.Contains(AppHistoryUnavailable(), "git is not installed") {
@@ -175,7 +175,7 @@ func TestWithoutGitAnAppSavesAsAlways(t *testing.T) {
 // author has waiting, crediting the agent as co-author.
 func TestACommitIsOnlyItsAuthorsWork(t *testing.T) {
 	ws := historyWorld(t)
-	dir := filepath.Join(ws, "alice", ".apps", "wx")
+	dir := filepath.Join(ws, AppHistoryDirName, "alice", "wx")
 	commits := func() string {
 		out, _ := appRepoGit(dir, "log", "--reverse", "--format=%an|%s")
 		return strings.TrimSpace(out)
@@ -330,7 +330,7 @@ func TestAnAppsOwnAgentIsInItsHistoryAndItsApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(ws, "alice", ".apps", "wx")
+	dir := filepath.Join(ws, AppHistoryDirName, "alice", "wx")
 	if b, err := os.ReadFile(filepath.Join(dir, "agents", "helper.json")); err != nil || !strings.Contains(string(b), "Help.") {
 		t.Fatalf("the app's agent is not in its history: %v %s", err, b)
 	}
@@ -349,5 +349,116 @@ func TestAnAppsOwnAgentIsInItsHistoryAndItsApproval(t *testing.T) {
 	}
 	if p := loadAppPending(dir); p.Via != "Builder" || len(p.Notes) == 0 || !strings.Contains(p.Notes[len(p.Notes)-1], "agent Helper") {
 		t.Errorf("the change is not waiting as Builder's work: %+v", p)
+	}
+}
+
+// A history kept where it used to be, in the owner's own folder, moves out of
+// it the first time it is used, with its commits, and with nothing a run in
+// that folder could have planted: its config is git's own again, and its
+// hooks, attributes and alternates stay behind. So git on the server never
+// runs a program the old copy's config named.
+func TestAnOldHistoryMovesOutOfTheOwnersFolder(t *testing.T) {
+	ws := historyWorld(t)
+	SaveAppSpec(historyApp(map[string]string{"now": "print('{}')"}))
+	dir := filepath.Join(ws, AppHistoryDirName, "alice", "wx")
+	before, _ := appRepoGit(dir, "rev-parse", "HEAD")
+	if strings.TrimSpace(before) == "" {
+		t.Fatal("no history was made")
+	}
+	old := filepath.Join(ws, "alice", ".apps", "wx")
+	os.MkdirAll(filepath.Dir(old), 0o700)
+	if err := os.Rename(dir, old); err != nil {
+		t.Fatal(err)
+	}
+	ran := filepath.Join(ws, "ran")
+	planted := map[string]string{
+		".git/config":                  "[core]\n\trepositoryformatversion = 0\n[filter \"x\"]\n\tclean = touch " + ran + "\n",
+		".git/info/attributes":         "* filter=x\n",
+		".git/hooks/pre-commit":        "#!/bin/sh\ntouch " + ran + "\n",
+		".git/objects/info/alternates": "/elsewhere/objects\n",
+	}
+	for p, body := range planted {
+		os.MkdirAll(filepath.Dir(filepath.Join(old, p)), 0o700)
+		os.WriteFile(filepath.Join(old, p), []byte(body), 0o700)
+	}
+	// A link left among its refs is not followed, and does not stop the move.
+	if err := os.Symlink(filepath.Join(t.TempDir(), "elsewhere"), filepath.Join(old, ".git", "refs", "heads", "stray")); err != nil {
+		t.Skip("no symlinks here")
+	}
+	oldAppRepos.Lock()
+	delete(oldAppRepos.checked, dir)
+	oldAppRepos.Unlock()
+
+	if got, ok := appRepoDir("alice", "wx"); !ok || got != dir {
+		t.Fatalf("appRepoDir = %q %v", got, ok)
+	}
+	if after, _ := appRepoGit(dir, "rev-parse", "HEAD"); after != before {
+		t.Errorf("the history's commits did not come with it: %q, was %q", after, before)
+	}
+	for p := range planted {
+		if p != ".git/config" {
+			if _, err := os.Stat(filepath.Join(dir, p)); err == nil {
+				t.Errorf("%s came with it", p)
+			}
+		}
+	}
+	if cfg, _ := os.ReadFile(filepath.Join(dir, ".git", "config")); strings.Contains(string(cfg), "filter") {
+		t.Errorf("the old config came with it:\n%s", cfg)
+	}
+	if _, err := os.Stat(old); err == nil {
+		t.Error("the old copy is still in the owner's folder")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, ".git", "refs", "heads", "stray")); err == nil {
+		t.Error("a link among the refs came with it")
+	}
+	SaveAppSpec(historyApp(map[string]string{"now": "print('{}')", "later": "print(1)"}))
+	if n, _ := appRepoGit(dir, "rev-list", "--count", "HEAD"); strings.TrimSpace(n) != "2" {
+		t.Errorf("a save after the move was not committed: %q commits", n)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("git ran a program the old copy named")
+	}
+}
+
+// The old place is in a folder a run can write, so .apps may be a link: what
+// it leads to is neither taken in as a history nor removed.
+func TestAHistoryIsNotTakenThroughALink(t *testing.T) {
+	ws := historyWorld(t)
+	outside := t.TempDir()
+	os.MkdirAll(filepath.Join(outside, "wx", ".git"), 0o700)
+	os.WriteFile(filepath.Join(outside, "wx", ".git", "HEAD"), []byte("ref: refs/heads/live\n"), 0o600)
+	os.WriteFile(filepath.Join(outside, "wx", "secret.txt"), []byte("x"), 0o600)
+	os.MkdirAll(filepath.Join(ws, "alice"), 0o700)
+	if err := os.Symlink(outside, filepath.Join(ws, "alice", ".apps")); err != nil {
+		t.Skip("no symlinks here")
+	}
+	dir, _ := appRepoDir("alice", "wx")
+	if _, err := os.Stat(filepath.Join(dir, "secret.txt")); err == nil {
+		t.Error("a folder outside the workspace was taken in as a history")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "wx", "secret.txt")); err != nil {
+		t.Error("a folder outside the workspace was removed")
+	}
+}
+
+// A history already at the new place is the one kept: an old copy found as
+// well is left where it is, not moved over it.
+func TestAnOldHistoryNeverReplacesTheNewOne(t *testing.T) {
+	ws := historyWorld(t)
+	SaveAppSpec(historyApp(map[string]string{"now": "print('{}')"}))
+	dir := filepath.Join(ws, AppHistoryDirName, "alice", "wx")
+	before, _ := appRepoGit(dir, "rev-parse", "HEAD")
+	old := filepath.Join(ws, "alice", ".apps", "wx")
+	os.MkdirAll(filepath.Join(old, ".git"), 0o700)
+	os.WriteFile(filepath.Join(old, ".git", "HEAD"), []byte("ref: refs/heads/live\n"), 0o600)
+	oldAppRepos.Lock()
+	delete(oldAppRepos.checked, dir)
+	oldAppRepos.Unlock()
+	appRepoDir("alice", "wx")
+	if after, _ := appRepoGit(dir, "rev-parse", "HEAD"); after != before {
+		t.Error("the history was replaced")
+	}
+	if _, err := os.Stat(filepath.Join(old, ".git", "HEAD")); err != nil {
+		t.Error("the old copy was removed though it was not moved")
 	}
 }

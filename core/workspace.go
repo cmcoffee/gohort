@@ -121,7 +121,9 @@ func EnsureWorkspaceDir(userID string) (string, error) {
 	// Reserved: per-agent workspaces live at <workspaces>/.agents/<user>/<agent>,
 	// as SIBLINGS of the user roots. A user root by that name would contain them
 	// all, and a fallback read from it would reach into every agent's directory.
-	if userID == AgentWorkspacesDirName {
+	// App histories live beside them at <workspaces>/.app-history, for the
+	// same reason.
+	if userID == AgentWorkspacesDirName || userID == AppHistoryDirName {
 		return "", fmt.Errorf("userID %q is reserved", userID)
 	}
 	dir := filepath.Join(base, userID)
