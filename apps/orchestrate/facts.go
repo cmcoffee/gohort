@@ -171,6 +171,11 @@ func (t *chatTurn) storeFactNote(ctx context.Context, note string, domain ClaimD
 		}
 		msg += fmt.Sprintf(" Superseded %d now-stale fact(s): %s.", len(dropped), strings.Join(dropped, ", "))
 	}
+	// A pinned note replaces only older pinned notes. A finding or graph
+	// fact that it corrects stays, and an agent told the old one "stops
+	// resurfacing" while the graph still held it. Said here, at the save,
+	// not in the description every turn carries.
+	msg += " If this corrects something, a saved finding or graph fact that says otherwise is still there: delete it now with `forget` or `forget_graph`."
 	return msg + t.pinnedNoteStaysYours(), nil
 }
 

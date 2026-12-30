@@ -99,3 +99,20 @@ func TestANoteLeavesAtItsEndAndTheDailyPassLetsItGo(t *testing.T) {
 		t.Errorf("undo should put the note back with no end: %+v", back.MemoryProvenance)
 	}
 }
+
+// A pinned note replaces older pinned notes and nothing else. The save says
+// so, and names the tools that delete a finding or a graph fact it corrects:
+// an agent that pinned a correction told the person the old fact would stop
+// resurfacing while the graph still held it.
+func TestAPinnedCorrectionSaysTheOldFindingOrGraphFactStays(t *testing.T) {
+	turn, _ := expiryTurn(t)
+	out, err := turn.rememberToolDef().Handler(context.Background(), map[string]any{"content": "The person runs model B on the large card, not model A", "pin": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"is still there", "`forget`", "`forget_graph`"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the save should say %q: %q", want, out)
+		}
+	}
+}
