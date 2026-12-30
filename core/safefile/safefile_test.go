@@ -343,3 +343,32 @@ func TestACleanupStaysInsideItsRoot(t *testing.T) {
 		t.Error("the folder is still there")
 	}
 }
+
+// A rename under a root moves nothing in from, or out to, a link that leads
+// out of it, on either side.
+func TestARenameStaysInsideItsRoot(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(outside, "theirs"), []byte("x"), 0o600)
+	if err := os.Symlink(outside, filepath.Join(root, "out")); err != nil {
+		t.Skip("no symlinks here")
+	}
+	os.WriteFile(filepath.Join(root, "mine"), []byte("y"), 0o600)
+	if err := RenameIn(root, filepath.Join(root, "mine"), filepath.Join(root, "out", "mine")); err == nil {
+		t.Error("renamed a file into a link out of the root")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "mine")); err == nil {
+		t.Error("a file landed outside the root")
+	}
+	if err := RenameIn(root, filepath.Join(root, "out", "theirs"), filepath.Join(root, "taken")); err == nil {
+		t.Error("renamed a file in from a link out of the root")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "theirs")); err != nil {
+		t.Error("a file outside the root was moved")
+	}
+	if err := RenameIn(root, filepath.Join(root, "mine"), filepath.Join(root, "moved")); err != nil {
+		t.Errorf("renaming inside the root: %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(root, "moved")); string(got) != "y" {
+		t.Errorf("moved = %q", got)
+	}
+}

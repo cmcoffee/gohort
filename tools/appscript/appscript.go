@@ -25,6 +25,7 @@ import (
 	"github.com/cmcoffee/gohort/core/appstores"
 	"github.com/cmcoffee/gohort/core/bgrun"
 	"github.com/cmcoffee/gohort/core/recquery"
+	"github.com/cmcoffee/gohort/core/safefile"
 	"github.com/cmcoffee/gohort/core/sandbox"
 	"github.com/cmcoffee/gohort/tools/temptool"
 )
@@ -661,7 +662,11 @@ func onlyAddedCaps(caps []string) bool {
 func deployLibs(ws, slug string, libs map[string]string) (string, error) {
 	rel := filepath.Join(".applib", SanitizeName(slug))
 	dir := filepath.Join(ws, rel)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	// All of it through the workspace as its root: the workspace is the
+	// app's scripts' own folder, so .applib, or the folder in it, may be a
+	// link a script left, and a write, a list or a removal through it would
+	// reach wherever it pointed.
+	if err := safefile.MkdirAllIn(ws, dir, 0o700); err != nil {
 		return "", fmt.Errorf("app libraries: %w", err)
 	}
 	for name, src := range libs {
@@ -669,32 +674,33 @@ func deployLibs(ws, slug string, libs map[string]string) (string, error) {
 			return "", fmt.Errorf("app library %q: not a module name", name)
 		}
 		p := filepath.Join(dir, name+".py")
-		if have, err := os.ReadFile(p); err == nil && string(have) == src {
+		if have, err := safefile.ReadFileIn(ws, p); err == nil && string(have) == src {
 			continue
 		}
 		// Written aside and renamed in, so a script of the app running at the
 		// same moment imports the old module or the new one, never half.
-		tmp, err := os.CreateTemp(dir, name+".*.tmp")
+		tmp := filepath.Join(dir, name+"."+UUIDv4()+".tmp")
+		f, err := safefile.OpenFileIn(ws, tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
 			return "", fmt.Errorf("app library %q: %w", name, err)
 		}
-		_, werr := tmp.WriteString(src)
-		cerr := tmp.Close()
+		_, werr := f.WriteString(src)
+		cerr := f.Close()
 		if werr != nil || cerr != nil {
-			os.Remove(tmp.Name())
+			safefile.RemoveIn(ws, tmp)
 			return "", fmt.Errorf("app library %q: could not write it", name)
 		}
-		if err := os.Rename(tmp.Name(), p); err != nil {
-			os.Remove(tmp.Name())
+		if err := safefile.RenameIn(ws, tmp, p); err != nil {
+			safefile.RemoveIn(ws, tmp)
 			return "", fmt.Errorf("app library %q: %w", name, err)
 		}
 	}
-	entries, _ := os.ReadDir(dir)
+	entries, _ := safefile.ReadDirIn(ws, dir)
 	for _, e := range entries {
 		n := e.Name()
 		if strings.HasSuffix(n, ".py") {
 			if _, keep := libs[strings.TrimSuffix(n, ".py")]; !keep {
-				os.Remove(filepath.Join(dir, n))
+				safefile.RemoveIn(ws, filepath.Join(dir, n))
 			}
 		}
 	}

@@ -38,3 +38,37 @@ func TestLibrariesDeployIntoTheirOwnDirectory(t *testing.T) {
 		t.Error("a name with a path in it was written")
 	}
 }
+
+// An app's libraries are written, listed and removed only inside the
+// workspace: the workspace is the app's scripts' own folder, so .applib, or
+// the app's folder in it, may be a link one of them left.
+func TestAppLibrariesStayInsideTheWorkspace(t *testing.T) {
+	for _, linked := range []string{".applib", filepath.Join(".applib", "game")} {
+		ws, outside := t.TempDir(), t.TempDir()
+		// What the deploy would reach through the link: the app's folder.
+		reached := outside
+		if linked == ".applib" {
+			reached = filepath.Join(outside, "game")
+		}
+		os.MkdirAll(reached, 0o700)
+		theirs := filepath.Join(reached, "notes.py")
+		os.WriteFile(theirs, []byte("# someone's own file"), 0o644)
+		os.MkdirAll(filepath.Join(ws, filepath.Dir(linked)), 0o700)
+		if err := os.Symlink(outside, filepath.Join(ws, linked)); err != nil {
+			t.Skip("no symlinks here")
+		}
+		if _, err := deployLibs(ws, "game", map[string]string{"engine": "X = 1\n"}); err == nil {
+			t.Errorf("%s linked out: the libraries were deployed through it", linked)
+		}
+		// An app left with no libraries goes straight to clearing the folder.
+		if _, err := deployLibs(ws, "game", nil); err == nil {
+			t.Errorf("%s linked out: the folder was cleared through it", linked)
+		}
+		if _, err := os.Stat(theirs); err != nil {
+			t.Errorf("%s linked out: a .py file there was removed", linked)
+		}
+		if _, err := os.Stat(filepath.Join(reached, "engine.py")); err == nil {
+			t.Errorf("%s linked out: a library was written there", linked)
+		}
+	}
+}

@@ -285,6 +285,19 @@ func RemoveAllIn(root, path string) error {
 	})
 }
 
+// RenameIn is os.Rename for two paths under root, through no link out of it
+// on either side: a file renamed into a folder swapped for a link would
+// otherwise land, or replace a file, wherever the link pointed.
+func RenameIn(root, oldPath, newPath string) error {
+	newName, err := inRoot(root, newPath)
+	if err != nil {
+		return err
+	}
+	return within(root, oldPath, func(r *os.Root, name string) error {
+		return r.Rename(name, newName)
+	})
+}
+
 // ReadDirIn is os.ReadDir for a folder under root, reached through no link out
 // of it. The entries are what the folder holds; a link among them is listed
 // as a link, not followed.
