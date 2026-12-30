@@ -681,8 +681,8 @@ func setup_fuzz() {
 	saveWebString("tls_key", webTLSKey)
 	saveWebBool("tls_self_signed", webTLSSelfSigned)
 	saveWebInt("max_concurrent", webMaxConcurrent)
-	saveWebString("admin_allowed_ips", strings.TrimSpace(webAdminIPs))
-	saveWebString("trusted_proxies", strings.TrimSpace(webTrustedProxies))
+	saveWebString("admin_allowed_ips", setupAddressList("Admin Allowed IPs", webAdminIPs, loadWebString("admin_allowed_ips", "")))
+	saveWebString("trusted_proxies", setupAddressList("Trusted Proxies", webTrustedProxies, global.cfg.Get(cfgWebSection, "trusted_proxies")))
 	global.db.Set(WebTable, "max_login_attempts", webMaxLoginAttempts)
 
 	// Create or update the administrator account.
@@ -1586,6 +1586,30 @@ func parseDollarRate(s string) float64 {
 		return 0
 	}
 	return v
+}
+
+// setupAddressList is what --setup saves for an address list: what was
+// entered, or, when an entry of it is not an address or a range, the value
+// it had, with the entry named. A typo saved into admin_allowed_ips refuses
+// the admin pages from everywhere.
+func setupAddressList(name, entered, previous string) string {
+	entered = strings.TrimSpace(entered)
+	if err := serverconf.CheckAddressList(entered); err != nil {
+		Warn("%s not saved: %v. It stays %q.", name, err, previous)
+		return previous
+	}
+	return entered
+}
+
+// warnBadAddressLists says at startup which saved address list has an
+// entry that is not an address or a range, and what that does.
+func warnBadAddressLists(adminIPs, proxies string) {
+	if err := serverconf.CheckAddressList(adminIPs); err != nil {
+		Warn("admin_allowed_ips in gohort.ini: %v. Entries that do not parse are ignored, and with none that parse the admin pages are refused from every address. Fix it with gohort --setup or in gohort.ini.", err)
+	}
+	if err := serverconf.CheckAddressList(proxies); err != nil {
+		Warn("trusted_proxies in gohort.ini: %v. That entry is ignored, so a proxy it was meant to name is not believed. Fix it with gohort --setup or in gohort.ini.", err)
+	}
 }
 
 // wireServerSettings lets the admin page read and save the [web] settings

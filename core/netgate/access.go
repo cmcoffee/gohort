@@ -19,7 +19,11 @@ var InternalRequestFunc func(*http.Request) bool
 
 // IsAdminAllowed reports whether the request originates from an IP
 // in the configured Admin allowlist. An empty or unconfigured
-// allowlist allows everyone (auth-only, no IP restriction).
+// allowlist allows everyone (auth-only, no IP restriction). A list with
+// entries none of which parse allows no one: it was meant to restrict, and
+// a typo must not lift the restriction (the startup log and --setup name
+// the entry). An entry that does not parse beside ones that do is dropped,
+// which admits only the ones that do.
 //
 // The one exemption is this process's own calls, and they have to PROVE it
 // (InternalRequestFunc), not merely arrive from loopback. A reverse proxy on
@@ -35,23 +39,10 @@ func IsAdminAllowed(r *http.Request) bool {
 	if list == "" {
 		return true
 	}
-	nets := parseCIDRList(list)
-	if len(nets) == 0 {
-		return true
-	}
 	if InternalRequestFunc != nil && InternalRequestFunc(r) {
 		return true
 	}
-	ip := ClientIP(r)
-	if ip == nil {
-		return false
-	}
-	for _, n := range nets {
-		if n.Contains(ip) {
-			return true
-		}
-	}
-	return false
+	return AddressListAllows(list, ClientIP(r))
 }
 
 // IsLoopbackRequest reports whether a request genuinely originates from the
@@ -203,12 +194,13 @@ func ClientIPTrusting(r *http.Request, proxies string) net.IP {
 }
 
 // AddressListAllows reports whether ip is in list (comma-separated addresses
-// or ranges), as the admin allowlist reads it: an empty list allows anyone.
+// or ranges), as the admin allowlist reads it (IsAdminAllowed): an empty list
+// allows anyone, and a list with no entry that parses allows no one.
 func AddressListAllows(list string, ip net.IP) bool {
-	nets := parseCIDRList(list)
-	if len(nets) == 0 {
+	if strings.TrimSpace(list) == "" {
 		return true
 	}
+	nets := parseCIDRList(list)
 	if ip == nil {
 		return false
 	}

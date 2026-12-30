@@ -101,9 +101,12 @@ func Check(s Settings) error {
 }
 
 // CheckAddressList says which entry of a comma-separated list of addresses
-// or CIDR ranges is neither, nil when all are. An entry that does not parse
-// is dropped by the reader, so a typo in the admin list silently admits
-// less, or in the proxy list believes nobody: refused here instead.
+// or CIDR ranges is neither, nil when all are. The reader drops an entry
+// that does not parse: in the admin list that admits only the entries that
+// do, and a list with none that parse admits no one
+// (netgate.IsAdminAllowed); in the proxy list it believes fewer proxies.
+// Either way the setting does not say what was meant, so a save, --setup
+// and startup all name the entry.
 func CheckAddressList(list string) error {
 	for _, e := range strings.Split(list, ",") {
 		e = strings.TrimSpace(e)

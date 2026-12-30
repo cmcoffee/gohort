@@ -68,3 +68,34 @@ func TestARemoteProxyIsBelievedOnlyWhenTrusted(t *testing.T) {
 		t.Error("a trusted remote proxy's HTTPS was not believed, so the session cookie would lose Secure")
 	}
 }
+
+// A list meant to restrict, with no entry that parses, admits no one: a typo
+// must not lift the restriction. Beside entries that parse, a bad one admits
+// only those. This process's proven calls still pass.
+func TestAnAdminListThatDoesNotParseAdmitsNoOne(t *testing.T) {
+	prevList, prevInternal := LoadAdminAllowedIPsFunc, InternalRequestFunc
+	t.Cleanup(func() { LoadAdminAllowedIPsFunc, InternalRequestFunc = prevList, prevInternal })
+	list := "10.0.0.0/33, office"
+	LoadAdminAllowedIPsFunc = func() string { return list }
+	internal := false
+	InternalRequestFunc = func(*http.Request) bool { return internal }
+	req := func(remote string) *http.Request {
+		r := httptest.NewRequest("GET", "/admin/", nil)
+		r.RemoteAddr = remote
+		return r
+	}
+	for _, from := range []string{"10.1.2.3:5000", "203.0.113.9:5000"} {
+		if IsAdminAllowed(req(from)) {
+			t.Errorf("a list with no entry that parses admitted %s", from)
+		}
+	}
+	internal = true
+	if !IsAdminAllowed(req("127.0.0.1:5000")) {
+		t.Error("this process's own proven call was refused")
+	}
+	internal = false
+	list = "10.0.0.0/8, office"
+	if !IsAdminAllowed(req("10.1.2.3:5000")) || IsAdminAllowed(req("203.0.113.9:5000")) {
+		t.Error("beside a bad entry, the list admits exactly the entries that parse")
+	}
+}

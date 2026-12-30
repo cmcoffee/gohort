@@ -584,6 +584,7 @@ func main() {
 		netgate.TrustedProxiesFunc = func() string {
 			return global.cfg.Get(cfgWebSection, "trusted_proxies")
 		}
+		warnBadAddressLists(loadWebString("admin_allowed_ips", ""), global.cfg.Get(cfgWebSection, "trusted_proxies"))
 
 		ollama_proxy.StartOllamaServer(OllamaProxyPortFunc())
 		wireSelfUpdate()

@@ -174,3 +174,17 @@ func TestEveryServerLogOpensAtTheSettings(t *testing.T) {
 		t.Errorf("%d logs open through openLogFile, want 2 (the server log and the trace log)", n)
 	}
 }
+
+// --setup saves an address list only when every entry is an address or a
+// range; otherwise the value it had stays.
+func TestSetupKeepsTheOldAddressListForATypo(t *testing.T) {
+	if got := setupAddressList("Admin Allowed IPs", "10.0.0.0/33", "10.0.0.0/8"); got != "10.0.0.0/8" {
+		t.Errorf("a list that does not parse was saved: %q", got)
+	}
+	if got := setupAddressList("Admin Allowed IPs", " 192.168.1.0/24, 127.0.0.1 ", "10.0.0.0/8"); got != "192.168.1.0/24, 127.0.0.1" {
+		t.Errorf("a good list was not saved: %q", got)
+	}
+	if got := setupAddressList("Admin Allowed IPs", "", "10.0.0.0/8"); got != "" {
+		t.Errorf("clearing the list was refused: %q", got)
+	}
+}
