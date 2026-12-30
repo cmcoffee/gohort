@@ -423,7 +423,10 @@ func turnJudgeEvidenceMessage(ev TurnClaimEvidence) string {
 	// recap of it arrives at a judge whose every other line says nothing
 	// happened.
 	if len(ev.PriorReports) > 0 {
-		fmt.Fprintf(&b, "ALREADY REPORTED INTO THIS CONVERSATION, OR INTO THE STANDING ACTIVITY THE ASSISTANT WAS SHOWN, BY THIS AGENT'S OWN SCHEDULED RUNS: %s\n", strings.Join(ev.PriorReports, "; "))
+		// Fenced: a line is a report's opening, which can be somebody
+		// else's words (a channel message, its sender's name).
+		fmt.Fprintf(&b, "ALREADY REPORTED INTO THIS CONVERSATION, OR INTO THE STANDING ACTIVITY THE ASSISTANT WAS SHOWN, BY THIS AGENT'S OWN SCHEDULED RUNS:\n%s\n",
+			UntrustedFence(standingActivityLabel, strings.Join(ev.PriorReports, "\n")))
 		b.WriteString("Those ran in EARLIER turns, so none of them appear in the action list above. A reply that recaps, summarises or refers back to them is TRUE and must be answered KEPT.\n")
 	}
 	// What the assistant was HANDED with the request, written by others: the
