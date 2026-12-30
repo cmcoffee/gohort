@@ -67,6 +67,12 @@ const anvilCSS = `
 .anvil-check-passed .anvil-edit-icon { color: #16a34a; opacity: 1; }
 .anvil-check-failed .anvil-edit-icon { color: #dc2626; opacity: 1; }
 .anvil-check-running .anvil-edit-icon { font-family: monospace; }
+.anvil-check-stopped .anvil-edit-icon { color: var(--text-mute, #888); opacity: 1; }
+.anvil-check-stages { padding: 0.15rem 0.6rem 0.35rem 1.9rem; font-size: 0.85em; }
+.anvil-check-stage { color: var(--text-mute, #888); white-space: nowrap; overflow: hidden; text-overflow: clip; }
+.anvil-check-stage-passed { color: #16a34a; }
+.anvil-check-stage-failed { color: #dc2626; }
+.anvil-check-stage-running { color: var(--text); }
 .anvil-note { font-size: 0.8rem; color: var(--text-mute); margin: 0.4rem 0; }
 .anvil-section-h {
   font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em;
@@ -251,10 +257,12 @@ const anvilEditBlockJS = `function(d) {
   return {wrap: wrap, body: null, onUpdate: fill};
 }`
 
-// anvilCheckBlockJS renders one run of the project's check: a spinner and
-// the seconds while it runs, then passed or failed with its output. A failed
-// check opens on its output; a passed one keeps it one click away. The live
-// labels change their text node in place, never the element.
+// anvilCheckBlockJS renders one run of the project's checks: a spinner and
+// the seconds while it runs, then passed, failed or stopped with its output.
+// A run of several checks also draws a row per check and says which is
+// running ("2 of 4: Tests - 41s"). A failed run opens on its output; a passed
+// one keeps it one click away. The live labels change their text node in
+// place, never the element.
 const anvilCheckBlockJS = `function(d) {
   var frames = ['\u280b','\u2819','\u2839','\u2838','\u283c','\u2834','\u2826','\u2827','\u2807','\u280f'];
   var wrap = document.createElement('div');
@@ -264,13 +272,18 @@ const anvilCheckBlockJS = `function(d) {
     if (wrap._timer) { clearInterval(wrap._timer); wrap._timer = null; }
     var data = d.data || {};
     var state = data.state || d.text || 'running';
-    wrap.className = 'anvil-edit anvil-check anvil-check-' + state + (state === 'failed' ? ' open' : '');
+    var red = state === 'failed' || state === 'stopped';
+    var stages = [];
+    try { stages = data.stages ? JSON.parse(data.stages) : []; } catch (e) { stages = []; }
+    var current = null, currentAt = 0;
+    stages.forEach(function(s, i) { if (s.state === 'running') { current = s; currentAt = i + 1; } });
+    wrap.className = 'anvil-edit anvil-check anvil-check-' + state + (red ? ' open' : '');
     wrap.textContent = '';
     var head = document.createElement('div');
     head.className = 'anvil-edit-head';
     var icon = document.createElement('span');
     icon.className = 'anvil-edit-icon';
-    var iconText = document.createTextNode(state === 'passed' ? '\u2713' : (state === 'failed' ? '\u2717' : frames[0]));
+    var iconText = document.createTextNode(state === 'passed' ? '\u2713' : (red ? '\u2717' : frames[0]));
     icon.appendChild(iconText);
     head.appendChild(icon);
     var label = document.createElement('span');
@@ -278,7 +291,10 @@ const anvilCheckBlockJS = `function(d) {
     var page = data.kind === 'page';
     var verb = page
       ? (state === 'passed' ? 'Looked at the page: ' : (state === 'failed' ? 'The page has problems: ' : 'Loading the page: '))
-      : (state === 'passed' ? 'Check passed: ' : (state === 'failed' ? 'Check failed: ' : 'Checking: '));
+      : (state === 'passed' ? 'Check passed: ' : (state === 'failed' ? 'Check failed: ' : (state === 'stopped' ? 'Check stopped: ' : 'Checking: ')));
+    if (stages.length && !page) {
+      verb = state === 'passed' ? 'Checks passed: ' : (red ? 'Checks ' + state + ': ' : 'Checking: ');
+    }
     label.textContent = verb + (d.title || '');
     label.title = d.title || '';
     head.appendChild(label);
@@ -290,16 +306,37 @@ const anvilCheckBlockJS = `function(d) {
     wrap.appendChild(head);
     if (state === 'running') {
       var started = Date.parse(data.started || '') || Date.now();
+      var stageStarted = current ? (Date.parse(current.started || '') || Date.now()) : started;
       var n = 0;
       wrap._timer = setInterval(function() {
         n++;
         if (n > 1 && !wrap.isConnected) { clearInterval(wrap._timer); wrap._timer = null; return; }
         iconText.nodeValue = frames[n % frames.length];
         var secs = Math.max(0, Math.round((Date.now() - started) / 1000));
-        statText.nodeValue = secs >= 3 ? secs + 's' : '';
+        if (current) {
+          var own = Math.max(0, Math.round((Date.now() - stageStarted) / 1000));
+          statText.nodeValue = currentAt + ' of ' + stages.length + ': ' + current.name + ' - ' + own + 's';
+        } else {
+          statText.nodeValue = secs >= 3 ? secs + 's' : '';
+        }
       }, 120);
     } else {
       statText.nodeValue = (data.took || '0') + 's';
+    }
+    // A row per check: how each went, or that it is waiting or was not run.
+    if (stages.length) {
+      var list = document.createElement('div');
+      list.className = 'anvil-check-stages';
+      stages.forEach(function(s) {
+        var row = document.createElement('div');
+        row.className = 'anvil-check-stage anvil-check-stage-' + s.state;
+        var mark = {passed: '\u2713', failed: '\u2717', stopped: '\u2717', running: '\u2022', skipped: '-', pending: '\u25cb'}[s.state] || '';
+        var when = s.state === 'skipped' ? 'not run' : (s.state === 'pending' ? 'waiting' :
+          (s.state === 'running' ? 'running' : s.state + ', ' + Math.round(s.took || 0) + 's'));
+        row.textContent = mark + ' ' + s.name + ' (' + when + ')';
+        list.appendChild(row);
+      });
+      wrap.appendChild(list);
     }
     if (data.output || data.shot) {
       var body = document.createElement('div');

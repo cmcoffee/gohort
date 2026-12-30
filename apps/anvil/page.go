@@ -432,6 +432,15 @@ func (T *Anvil) handleProjectSettingsPage(w http.ResponseWriter, r *http.Request
 
 	form := T.projectForm(isAdmin, true, others)
 	form.Fields = append(form.Fields, knowledgeField(user), promptsField())
+	// The stages after the check, under it: the project commands a stage
+	// may name are this project's.
+	for i := range form.Fields {
+		if form.Fields[i].Field == "check_manual" {
+			more := checksField(p.Actions, actionsAllowed(p, user, isAdmin))
+			form.Fields = append(form.Fields[:i+1], append([]ui.FormField{more}, form.Fields[i+1:]...)...)
+			break
+		}
+	}
 	// What the project's files say it is built with, beside the check box.
 	if base, err := p.baseDir(); err == nil {
 		if s := suggestCheck(base); s != "" {

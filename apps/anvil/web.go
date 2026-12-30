@@ -435,6 +435,15 @@ func (T *Anvil) saveProjectForm(c *jsonapi.Call, in Project) (any, error) {
 		}
 	}
 
+	// The stages after the check: a sandbox command is anyone's who may
+	// save the project, as the check is; one that runs a project command on
+	// the host is for whoever may run those (read with the owner just set).
+	checks, err := validateChecks(in.Checks, in.Actions, actionsAllowed(in, user, isAdmin))
+	if err != nil {
+		return nil, jsonapi.BadRequest(err.Error())
+	}
+	in.Checks = checks
+
 	T.saveProject(udb, in)
 
 	// Clone on first save, in the background: a first checkout of a large

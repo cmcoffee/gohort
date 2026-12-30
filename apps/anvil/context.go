@@ -156,6 +156,7 @@ func (T *Anvil) projectContext(p Project, base string) string {
 			fmt.Fprintf(&b, "This project's check is `%s` (its build and tests). Run it with the check tool as you go. After you change files, Anvil runs it before your turn ends, and a failing check sends your reply back.\n", cmd)
 		}
 	}
+	b.WriteString(checksPromptLine(p))
 
 	if name, body, ok := readInstructionFile(base); ok {
 		fmt.Fprintf(&b, "\n## %s: this project's own instructions\n\n"+
