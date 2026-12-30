@@ -37,9 +37,13 @@ func TestAReadRacingALinkNeverReadsOutsideTheCheckout(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("the project's\n"), 0o644)
 	c := &toolCtx{udb: memDB(t), user: "u", project: Project{ID: "p1", Name: "demo", Kind: KindClone}, base: dir}
 	read := c.readFileTool().Handler
-	stop := make(chan struct{})
+	stop, done := make(chan struct{}), make(chan struct{})
+	// The swap is waited for before t.TempDir removes the folder it writes
+	// in: cleanups run after the deferred close(stop).
+	t.Cleanup(func() { <-done })
 	defer close(stop)
 	go func() {
+		defer close(done)
 		tmp := filepath.Join(dir, ".swap")
 		for i := 0; ; i++ {
 			select {

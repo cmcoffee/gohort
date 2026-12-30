@@ -207,7 +207,7 @@ func TestGroundingCorrectionSettlesTheStreamedRound(t *testing.T) {
 		{Content: "The staging server runs Ubuntu 22.04, so that package will work."},
 		{Content: "You mentioned the staging server runs Ubuntu 22.04, so that package should work.", Repeat: true},
 	}}}
-	_, _, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "will that package work?"}}, AgentLoopConfig{
+	_, _, err := app.RunAgentLoop(context.Background(), atFixedTime([]Message{{Role: "user", Content: "will that package work?"}}), AgentLoopConfig{
 		MaxRounds:       4,
 		RouteKey:        "test.groundsettle",
 		SettleRound:     func() { settled++ },
@@ -253,7 +253,7 @@ func TestJudgesAreShownWhatTheToolsReturned(t *testing.T) {
 		{ToolCalls: []ToolCall{{ID: "1", Name: "update_agent", Args: map[string]any{"action": "save"}}}},
 		{Content: "Saved. Two names were rejected: recall and remember. The cluster has three nodes.", Repeat: true},
 	}}}
-	_, _, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "add those tools"}}, AgentLoopConfig{
+	_, _, err := app.RunAgentLoop(context.Background(), atFixedTime([]Message{{Role: "user", Content: "add those tools"}}), AgentLoopConfig{
 		MaxRounds: 4,
 		RouteKey:  "test.judgeoutputs",
 		// A clean turn with a reader watching is not worth a claim-judge call;
@@ -319,7 +319,7 @@ func TestASourceCheckedReplyIsStruckAndAskedForAgain(t *testing.T) {
 		{Content: "Nvidia's interim CEO confirmed the halt on Nov 18, which predates Huang's step-down."},
 		{Content: "Nvidia's interim CEO confirmed the halt on Nov 18, so Huang had already stepped down by then.", Repeat: true},
 	}}}
-	resp, _, err := app.RunAgentLoop(context.Background(), earlier, AgentLoopConfig{
+	resp, _, err := app.RunAgentLoop(context.Background(), atFixedTime(earlier), AgentLoopConfig{
 		MaxRounds:   5,
 		RouteKey:    "test.sourcecheck",
 		StrikeRound: func(reason string) { struck = append(struck, reason) },
@@ -432,7 +432,7 @@ func factTurn(t *testing.T, turns ...FakeTurn) (*Response, *FakeLLM, *correction
 	stub := &FakeLLM{Turns: turns}
 	h := &correctionHooks{}
 	var reviewed []TurnClaimEvidence
-	resp, _, err := (&AppCore{LLM: stub, LeadLLM: stub}).RunAgentLoop(context.Background(), history, h.wire(AgentLoopConfig{
+	resp, _, err := (&AppCore{LLM: stub, LeadLLM: stub}).RunAgentLoop(context.Background(), atFixedTime(history), h.wire(AgentLoopConfig{
 		MaxRounds: 6,
 		PriorWork: func() []string { return []string{"read the disk report"} },
 		TurnReview: func(ev TurnClaimEvidence) (bool, string, bool) {
@@ -557,7 +557,7 @@ func TestNoAnswerMeansNoRewrite(t *testing.T) {
 // no question.
 func TestNoFactTraceWithoutAJudgeThatReadsFacts(t *testing.T) {
 	stub := &FakeLLM{Turns: []FakeTurn{{Content: "It grows about 31G a day."}}}
-	_, _, err := (&AppCore{LLM: stub}).RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "how fast?"}}, AgentLoopConfig{
+	_, _, err := (&AppCore{LLM: stub}).RunAgentLoop(context.Background(), atFixedTime([]Message{{Role: "user", Content: "how fast?"}}), AgentLoopConfig{
 		MaxRounds: 3, PriorWork: func() []string { return []string{"read the disk report"} },
 	})
 	if err != nil {
@@ -602,7 +602,7 @@ func TestTheSourceCheckReadsTheTraceAndDropsWhatItSettles(t *testing.T) {
 	var seen sourcecheck.Evidence
 	stub := &FakeLLM{Turns: []FakeTurn{{Content: "It opens 2026-01-14 at 09:30 in room 401, lasting 3 days."}, {Content: "1. UNSURE"}, {Content: "It opens 2026-01-14 at 09:30 in room 401.", Repeat: true}}}
 	h := &correctionHooks{}
-	_, _, err := (&AppCore{LLM: stub}).RunAgentLoop(context.Background(), history, h.wire(AgentLoopConfig{
+	_, _, err := (&AppCore{LLM: stub}).RunAgentLoop(context.Background(), atFixedTime(history), h.wire(AgentLoopConfig{
 		MaxRounds: 6,
 		TurnSourceJudge: func(ev sourcecheck.Evidence) (sourcecheck.Verdict, bool) {
 			seen = ev
@@ -625,7 +625,7 @@ func TestTheSourceCheckReadsTheTraceAndDropsWhatItSettles(t *testing.T) {
 	stub = &FakeLLM{Turns: []FakeTurn{{Content: "It opens 2026-01-14 at 09:30 in room 401."}, {Content: "It opens 2026-01-14 at 09:30.", Repeat: true}}}
 	h = &correctionHooks{}
 	judged := 0
-	if _, _, err := (&AppCore{LLM: stub}).RunAgentLoop(context.Background(), history, h.wire(AgentLoopConfig{
+	if _, _, err := (&AppCore{LLM: stub}).RunAgentLoop(context.Background(), atFixedTime(history), h.wire(AgentLoopConfig{
 		MaxRounds: 6,
 		TurnSourceJudge: func(ev sourcecheck.Evidence) (sourcecheck.Verdict, bool) {
 			judged++
@@ -701,7 +701,7 @@ func groundingRun(t *testing.T, msgs []Message, claim string, notes []string, cf
 		}
 		return TurnGroundingVerdict{Asserted: true, Claim: claim, Basis: notes[0]}, true
 	}
-	if _, _, err := app.RunAgentLoop(context.Background(), msgs, cfg); err != nil {
+	if _, _, err := app.RunAgentLoop(context.Background(), atFixedTime(msgs), cfg); err != nil {
 		t.Fatalf("loop: %v", err)
 	}
 	if judged == 0 {
@@ -790,7 +790,7 @@ func TestTheSourceCheckStartsInShadow(t *testing.T) {
 		{Content: "Memory is 80% of the card's bill of materials, about 1,437 dollars.", Repeat: true},
 	}}
 	app := &AppCore{LLM: fake}
-	resp, _, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "how much of a GPU is memory?"}}, AgentLoopConfig{
+	resp, _, err := app.RunAgentLoop(context.Background(), atFixedTime([]Message{{Role: "user", Content: "how much of a GPU is memory?"}}), AgentLoopConfig{
 		MaxRounds:   5,
 		RouteKey:    "test.sourceshadow",
 		StrikeRound: func(string) { struck++ },
@@ -846,7 +846,7 @@ func TestAShadowedSourceCheckDoesNotHoldTheReply(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "how much of a GPU is memory?"}}, AgentLoopConfig{
+		app.RunAgentLoop(context.Background(), atFixedTime([]Message{{Role: "user", Content: "how much of a GPU is memory?"}}), AgentLoopConfig{
 			MaxRounds: 5,
 			RouteKey:  "test.sourceshadow.async",
 			Tools: []AgentToolDef{{
@@ -900,4 +900,22 @@ func TestADetailOnlyASearchSummaryGivesIsSnippetOnly(t *testing.T) {
 	if snippetOnly(facttrace.Find(facttrace.Details(reply), read), read) != nil {
 		t.Error("with no search summary read, nothing is snippet-only")
 	}
+}
+
+// fixedStamp is the date and time a test's turn is told it is. The loop
+// stamps the clock onto the person's latest message, and the fact trace reads
+// that message as a source: at minute :31 (or all day on the 31st) a reply's
+// "31" was found in the stamp, nothing was asked, and every test here that
+// checks "31G a day" failed. Its digits are in no detail these tests check.
+const fixedStamp = "[Current date & time: Mon, January 5, 2026 at 8:00 AM UTC]"
+
+// atFixedTime is msgs with the latest message stamped at fixedStamp, which
+// the loop leaves as it is in place of the real clock. A copy: the caller's
+// history is not changed.
+func atFixedTime(msgs []Message) []Message {
+	out := append([]Message(nil), msgs...)
+	if n := len(out); n > 0 && out[n-1].Role == "user" && !strings.HasPrefix(out[n-1].Content, "[Current date & time:") {
+		out[n-1].Content = fixedStamp + "\n\n" + out[n-1].Content
+	}
+	return out
 }

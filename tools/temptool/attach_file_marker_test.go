@@ -130,7 +130,13 @@ func TestASongSavedInTheBackgroundComesBackAttached(t *testing.T) {
 // between gohort's check of a path and its read of it.
 func swapLinkIn(t *testing.T, dir, name, secret string, own []byte, stop chan struct{}) {
 	t.Helper()
+	// Waited for before the folders go: cleanups run last first, so this one
+	// runs after the caller's close(stop) and before t.TempDir's removal,
+	// which otherwise raced a swap still writing ("directory not empty").
+	done := make(chan struct{})
+	t.Cleanup(func() { <-done })
 	go func() {
+		defer close(done)
 		tmp := filepath.Join(dir, ".swap")
 		for i := 0; ; i++ {
 			select {

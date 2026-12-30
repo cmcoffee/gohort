@@ -34,6 +34,10 @@ type LiveSession[T any] struct {
 	// wake is closed, and replaced, whenever the session changes, so a Tail
 	// streaming it sends the moment there is something to send.
 	wake chan struct{}
+	// mu is the lock of the map it was registered in, which every reader of
+	// its fields holds; a setter on the session itself takes it too. Nil for
+	// a session made outside a map.
+	mu *sync.Mutex
 }
 
 // changed wakes every Tail on s. Called with m.mu held.
@@ -65,7 +69,7 @@ func NewLiveSessionMap[T any](maxConcurrent int) *LiveSessionMap[T] {
 func (m *LiveSessionMap[T]) Register(id, label string, cancel context.CancelFunc) *LiveSession[T] {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s := &LiveSession[T]{ID: id, Label: label, Cancel: cancel, Started: time.Now()}
+	s := &LiveSession[T]{ID: id, Label: label, Cancel: cancel, Started: time.Now(), mu: &m.mu}
 	m.sessions[id] = s
 	LiveChanged()
 	return s
@@ -81,6 +85,12 @@ func (m *LiveSessionMap[T]) Register(id, label string, cancel context.CancelFunc
 func (s *LiveSession[T]) SetOwner(user string) *LiveSession[T] {
 	if s == nil {
 		return nil
+	}
+	// Under the map's lock: the live list reads Owner under it from another
+	// goroutine (ActiveSessions), and an unlocked write raced it.
+	if s.mu != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
 	}
 	s.Owner = user
 	return s

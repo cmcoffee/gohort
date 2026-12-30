@@ -19,9 +19,13 @@ func TestAQueryRacingALinkNeverReadsOutside(t *testing.T) {
 	secret := filepath.Join(outside, "secret.log")
 	os.WriteFile(secret, []byte("the server's own\n"), 0o644)
 	sess := &ToolSession{Username: "alice", WorkspaceDir: ws}
-	stop := make(chan struct{})
+	stop, done := make(chan struct{}), make(chan struct{})
+	// The swap is waited for before t.TempDir removes the folder it writes
+	// in: cleanups run after the deferred close(stop).
+	t.Cleanup(func() { <-done })
 	defer close(stop)
 	go func() {
+		defer close(done)
 		tmp := filepath.Join(ws, ".swap")
 		for i := 0; ; i++ {
 			select {

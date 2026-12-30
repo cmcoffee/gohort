@@ -630,8 +630,15 @@ func TestAMediaSourceIsCopiedOutOfTheWorkspace(t *testing.T) {
 // swapLinkIn keeps replacing name in dir, alternately with a file of the
 // run's and a link to secret, until stop closes: the race a run can stage
 // between gohort's check of a path and its read of it.
-func swapLinkIn(dir, name, secret string, own []byte, stop chan struct{}) {
+func swapLinkIn(t *testing.T, dir, name, secret string, own []byte, stop chan struct{}) {
+	t.Helper()
+	// Waited for before the folders go: cleanups run last first, so this one
+	// runs after the caller's close(stop) and before t.TempDir's removal,
+	// which otherwise raced a swap still writing ("directory not empty").
+	done := make(chan struct{})
+	t.Cleanup(func() { <-done })
 	go func() {
+		defer close(done)
 		tmp := filepath.Join(dir, ".swap")
 		for i := 0; ; i++ {
 			select {
@@ -660,7 +667,7 @@ func TestAMediaSourceRacingALinkNeverReadsOutside(t *testing.T) {
 	os.WriteFile(secret, []byte("\x89PNG\r\n\x1a\nthe server's own"), 0o600)
 	stop := make(chan struct{})
 	defer close(stop)
-	swapLinkIn(ws, "start.png", secret, []byte("\x89PNG\r\n\x1a\nthe run's frame"), stop)
+	swapLinkIn(t, ws, "start.png", secret, []byte("\x89PNG\r\n\x1a\nthe run's frame"), stop)
 	sess := &ToolSession{WorkspaceDir: ws}
 	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
 		f, _, err := sourceFile(sess, "start.png")
