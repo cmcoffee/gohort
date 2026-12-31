@@ -72,6 +72,31 @@ func TestAnAppProjectIsToldWhatItsPageCanCall(t *testing.T) {
 	}
 }
 
+// app_checks is slow (page checks drive a browser), and "run them after a
+// change" read as after each one: a turn ran them four times on work not
+// yet done. An app project is told to run them once, when the work is done,
+// and with Install on every save not at all, since the install as the turn
+// ends runs them. try_page is the look while it works.
+func TestAnAppProjectRunsItsChecksOnceTheWorkIsDone(t *testing.T) {
+	T := &Anvil{}
+	p := Project{Name: "Tool", Kind: KindClone, Source: sourceApp, AppSlug: "tool"}
+	text := T.projectContext(p, t.TempDir())
+	if !strings.Contains(text, "finish the change first, then run app_checks once before you say the work is done") || !strings.Contains(text, "try_page") {
+		t.Errorf("not told to run the checks once the work is done:\n%s", text)
+	}
+	if strings.Contains(text, "app_checks after a change") || strings.Contains(text, "Do not run app_checks") {
+		t.Error("told to run the checks after each change, or not at all, with no install on save")
+	}
+	p.InstallOnSave = true
+	text = T.projectContext(p, t.TempDir())
+	if !strings.Contains(text, "Do not run app_checks: the install as your turn ends runs them") || strings.Contains(text, "run app_checks once") {
+		t.Errorf("with Install on every save, still told to run the checks:\n%s", text)
+	}
+	if d := (&toolCtx{project: p}).appChecksTool().Tool.Description; !strings.Contains(d, "run it once your change is complete") || strings.Contains(d, "Run it after a change") {
+		t.Errorf("app_checks' description does not say when: %q", d)
+	}
+}
+
 // An empty project asked for an app is told what an app most likely means
 // here and how to start one; a project with files, or one already holding
 // an app's folder, is not.

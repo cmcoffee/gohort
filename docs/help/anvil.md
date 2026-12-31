@@ -15,6 +15,8 @@ Anvil is a coding assistant that works on a project with you: it reads the code,
 
 ## Good to know
 
+On one of your apps, Anvil looks at the page as it works, and runs the app's checks (its `checks.json`) once the change is done, since each page check opens a browser and takes a while. With **Install on every save** on, it leaves them to the install, which runs them as its turn ends.
+
 Anvil never pushes on its own. **Publish** sends your commits elsewhere, where that is allowed, or you can download them.
 
 Which model does Anvil's work is under a project's **Settings**, in **Model**: the same Lead model scale, reasoning and Private switch an agent has, for all your projects. A project's own **Reasoning** can override it for that project.

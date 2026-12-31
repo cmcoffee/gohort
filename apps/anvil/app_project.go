@@ -406,7 +406,7 @@ func (c *toolCtx) startAppTool() AgentToolDef {
 		Tool: Tool{
 			Name: "start_app",
 			Description: "Start a gohort app in this project: writes app.json, page.html and NOTES.md at the project's top, the starter of a new app, and returns how an app's folder is built (its files, its scripts, what its page may call, its checks). " +
-				"When asked to port, migrate or turn this project's code into a gohort app, call it first, then build the app in those files and check it with app_checks and try_page as you go. The owner makes it one of their apps with Install as a new app (on the project's bar, or in its Project menu). Refused when the project already has an app.json at its top.",
+				"When asked to port, migrate or turn this project's code into a gohort app, call it first, then build the app in those files: look at the page with try_page as you go, and run app_checks once the app is complete. The owner makes it one of their apps with Install as a new app (on the project's bar, or in its Project menu). Refused when the project already has an app.json at its top.",
 			Parameters: map[string]ToolParam{
 				"name":        {Type: "string", Description: "The app's name, as people will see it."},
 				"slug":        {Type: "string", Description: "Optional: its address, /apps/<slug>/; made from the name when left out."},
@@ -654,7 +654,7 @@ func (c *toolCtx) appChecksTool() AgentToolDef {
 		Tool: Tool{
 			Name: "app_checks",
 			Description: "Check that this app would install, and run its checks (checks.json) on your working copy, each pass or fail: script checks, and page checks driving the working copy in a browser on each check's own records. " +
-				"Nothing is installed or saved. Run it after a change and before you say the work is done. Whether it would install is also checked by itself as your turn ends, and a refusal comes back to you; the checks run only when you call this.",
+				"Nothing is installed or saved. It is slow (each page check drives a browser), so run it once your change is complete, before you say the work is done, and again only after fixing what it reported; not after each edit. While you work, try_page is the quick look at the page. Whether it would install is also checked by itself as your turn ends, and a refusal comes back to you; the checks run only when you call this, or when the app installs.",
 			Parameters: map[string]ToolParam{},
 		},
 		Handler: func(ctx context.Context, _ map[string]any) (string, error) {

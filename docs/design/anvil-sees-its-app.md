@@ -154,7 +154,9 @@ None. No new records, no new fields, no migration. One new tool (with
 
 1. **The name** is `try_page`.
 2. **Page checks run only when `app_checks` is called.** The turn's end
-   still checks only that the app would install.
+   still checks only that the app would install. (0.9.1417: the assistant
+   is told to call it once, when the work is done, not after each change,
+   and not at all with Install on every save, whose install runs them.)
 3. **`try_page` uses a fresh copy of the person's records**, thrown away
    after the load.
 4. **Desktop first.** Phone width, and the `BrowserCheckPage` options struct

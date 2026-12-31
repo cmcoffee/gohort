@@ -72,7 +72,15 @@ func (T *Anvil) projectContext(p Project, base string) string {
 		// Unsaid, one assistant wrote its own runner for checks.json and
 		// another spent its turn looking for an install command.
 		b.WriteString("app_guide says how the folder is built (app.json, data/, actions/, lib/, how a script reads its records and what it prints): read it before writing a script.\n")
-		b.WriteString("Its checks are in checks.json; run them with app_checks after a change and before you say the work is done, and add one for each thing you build. To see the page as your change has it (errors, what it shows, a screenshot, a flow tried), call try_page. The format:\n\n" + appcheck.Reference + "\n\n")
+		// Running them is slow (page checks drive a browser), and "after a
+		// change" read as after each one: a turn ran them four times on work
+		// not yet done. Once, when it is done; with Install on every save,
+		// not at all, since the install as the turn ends runs them.
+		if p.InstallOnSave {
+			b.WriteString("Its checks are in checks.json; add one for each thing you build. Do not run app_checks: the install as your turn ends runs them (below), and a failing one comes back to you. To see the page as your change has it (errors, what it shows, a screenshot, a flow tried), call try_page. The format:\n\n" + appcheck.Reference + "\n\n")
+		} else {
+			b.WriteString("Its checks are in checks.json; add one for each thing you build. Running them is slow, so finish the change first, then run app_checks once before you say the work is done, and again only after fixing what it reported. While you work, look at the page as your change has it (errors, what it shows, a screenshot, a flow tried) with try_page. The format:\n\n" + appcheck.Reference + "\n\n")
+		}
 		if p.InstallOnSave {
 			b.WriteString("The owner turned on Install on every save: when your turn ends with changes, they are installed through the same checks, and a refused install comes back to you to fix. There is no install command to run.\n")
 		} else {
@@ -104,7 +112,7 @@ func (T *Anvil) projectContext(p Project, base string) string {
 	// it wrote a stand-in gohort module to test against, guessed app.json,
 	// kept the old sign-in, and the install was refused.
 	if p.Kind == KindClone && p.Source != sourceApp && !holdsAppFolder(base) && !projectIsEmpty(base) {
-		b.WriteString("When the person asks to port, migrate or turn this code into a gohort app (one they install and open here in gohort), call start_app first: it starts the app's folder and says how one is built. Build the app in it, and check it with app_checks and try_page as you go, never with a gohort module or runner of your own. " + apppage.Database + "\n")
+		b.WriteString("When the person asks to port, migrate or turn this code into a gohort app (one they install and open here in gohort), call start_app first: it starts the app's folder and says how one is built. Build the app in it: look at the page with try_page as you go, and run app_checks once the app is complete, never a gohort module or runner of your own. " + apppage.Database + "\n")
 	}
 	// Searches leave the deployment, and nothing else tells the agent that
 	// this work is not public (searchPrivateTerms is what they are checked
