@@ -70,6 +70,10 @@ func TestOneOfYourAppsOpensAsItsFiles(t *testing.T) {
 	if !UserDB(T.DB, "alice").Get(projectTable, id, &p) || p.Source != sourceApp || p.AppSlug != "wx" || p.Name != "Weather" {
 		t.Fatalf("project %+v", p)
 	}
+	// Its commands run without asking: her own copy of her own app.
+	if !p.RunWithoutAsking {
+		t.Error("an app opened as a project asks before each command")
+	}
 	base, _ := p.baseDir()
 	for _, f := range []string{"app.json", "page.html", "data/now.py", ".live"} {
 		if _, err := os.Stat(filepath.Join(base, f)); err != nil {

@@ -929,16 +929,18 @@ func (c *toolCtx) deleteFileTool() AgentToolDef {
 			Caps:     []Capability{CapWrite},
 		},
 		// A delete is the one write with no partial form: there is no
-		// half-deleted file to notice and stop. It is asked about, and the
-		// journal can put it back. "Always" is remembered for this project,
-		// as an approval is in Claude Code: asking about every delete in a
-		// refactor that removes a dozen files was friction with no safety
-		// in it, since each one can be reverted.
-		NeedsConfirm: true,
-		Confirmation: &ToolConfirmation{
-			Prompt: "Delete a file from " + c.project.Name + "?",
-			Scope:  c.grantScope(),
-		},
+		// half-deleted file to notice and stop. On a directory on this host
+		// it is asked about, as the files there are somebody's in use.
+		// "Always" is remembered for the project, as an approval is in
+		// Claude Code: asking about every delete in a refactor that removes
+		// a dozen files was friction with no safety in it.
+		//
+		// On a checkout Anvil made it is not asked: the journal keeps the
+		// file's content and the card reverts it, and the copy is the
+		// owner's own under git. The question protected nothing the undo
+		// did not, and was most of what an app project asked.
+		NeedsConfirm:       !c.deletesWithoutAsking(),
+		Confirmation:       c.deleteConfirmation(),
 		SingleFirePerBatch: true,
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
 			rel := strArg(args, "path")
@@ -1009,6 +1011,23 @@ func (c *toolCtx) publish(e EditEntry) {
 // command there runs against the files somebody is using.
 func (c *toolCtx) runsWithoutAsking() bool {
 	return c.project.Kind == KindClone && c.project.RunWithoutAsking && !c.readOnly
+}
+
+// deletesWithoutAsking reports whether delete_file goes without a card: on a
+// checkout Anvil made, where the journal and git keep what it removes.
+func (c *toolCtx) deletesWithoutAsking() bool {
+	return c.project.Kind == KindClone
+}
+
+// deleteConfirmation is delete_file's question, nil when it goes unasked.
+func (c *toolCtx) deleteConfirmation() *ToolConfirmation {
+	if c.deletesWithoutAsking() {
+		return nil
+	}
+	return &ToolConfirmation{
+		Prompt: "Delete a file from " + c.project.Name + "?",
+		Scope:  c.grantScope(),
+	}
 }
 
 // runConfirmation is the run tool's question, nil when it goes unasked.

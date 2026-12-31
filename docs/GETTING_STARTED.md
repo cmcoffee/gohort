@@ -134,8 +134,12 @@ Under **＋ New project**:
 Ask for a change in the project's chat. Anvil reads before it edits, shows
 each edit as a card you can revert, and runs the project's check (set in
 **Settings**) before it finishes, working on while the check fails. The
-commands it runs are sandboxed, with no network, in that checkout only, and
-it asks before deleting a file.
+commands it runs are sandboxed in that checkout, reaching the internet only
+through gohort, and what they change shows as cards too. In a directory on
+this server it asks before running a command or deleting a file; in a
+checkout, deletes are not asked about (each can be reverted), and in a
+project opened from one of your apps neither are its commands (**Settings**
+turns that off).
 
 When the work is done:
 

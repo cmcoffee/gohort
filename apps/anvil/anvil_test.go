@@ -430,8 +430,9 @@ func TestActingToolsDeclareAConfirmPrompt(t *testing.T) {
 
 // Run commands without asking lets the run tool go without a card, and only
 // on a checkout Anvil made, where a command reaches the sandbox and the
-// owner's own copy. A directory on this host asks whatever the flag says, and
-// so does deleting a file either way.
+// owner's own copy. A directory on this host asks whatever the flag says.
+// Deleting a file is not asked about on a checkout (the journal and git keep
+// it) and is on a directory on this host.
 func TestACheckoutMayRunCommandsWithoutAsking(t *testing.T) {
 	needs := func(p Project) map[string]bool {
 		c := &toolCtx{udb: memDB(t), user: "u", project: p, base: t.TempDir()}
@@ -444,16 +445,16 @@ func TestACheckoutMayRunCommandsWithoutAsking(t *testing.T) {
 		return out
 	}
 	checkout := Project{ID: "p1", Name: "demo", Kind: KindClone, Owner: "u", Source: sourceNew}
-	if n := needs(checkout); !n["run"] {
-		t.Error("a checkout ran a command without asking before its owner chose that")
+	if n := needs(checkout); !n["run"] || n["delete_file"] {
+		t.Errorf("a checkout as made: run asks %v, delete asks %v; want run asking and delete silent", n["run"], n["delete_file"])
 	}
 	checkout.RunWithoutAsking = true
-	if n := needs(checkout); n["run"] || !n["delete_file"] {
-		t.Errorf("chosen: run asks %v, delete asks %v; want run silent and delete still asking", n["run"], n["delete_file"])
+	if n := needs(checkout); n["run"] || n["delete_file"] {
+		t.Errorf("chosen: run asks %v, delete asks %v; want both silent", n["run"], n["delete_file"])
 	}
 	host := Project{ID: "p2", Name: "demo", Kind: KindRoot, Root: t.TempDir(), RunWithoutAsking: true}
-	if n := needs(host); !n["run"] {
-		t.Error("a directory on this host ran a command without asking")
+	if n := needs(host); !n["run"] || !n["delete_file"] {
+		t.Errorf("a directory on this host: run asks %v, delete asks %v; want both asking", n["run"], n["delete_file"])
 	}
 }
 

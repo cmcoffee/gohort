@@ -59,10 +59,10 @@ func TestASaveKeepsOnlyReadableKnowledge(t *testing.T) {
 	}
 }
 
-// Deleting a file asks, and "always" is remembered for the project, as an
-// approval is in Claude Code.
+// Deleting a file in a directory on this host asks, and "always" is
+// remembered for the project, as an approval is in Claude Code.
 func TestADeleteCanBeAllowedAlways(t *testing.T) {
-	c := &toolCtx{project: Project{ID: "p", Name: "P", Kind: KindClone}}
+	c := &toolCtx{project: Project{ID: "p", Name: "P", Kind: KindRoot, Root: t.TempDir()}}
 	for _, d := range c.codeTools() {
 		if d.Tool.Name == "delete_file" {
 			if !d.NeedsConfirm || d.Confirmation == nil || !d.Confirmation.CanRemember() {

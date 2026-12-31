@@ -122,7 +122,10 @@ func (T *Anvil) handleOpenApp(c *jsonapi.Call, in struct {
 	if name == "" {
 		name = slug
 	}
-	p := Project{ID: UUIDv4(), Name: name, Kind: KindClone, Owner: user, Source: sourceApp, AppSlug: slug, CreatedAt: time.Now().UTC()}
+	// Its commands run without asking (runsWithoutAsking): the checkout is
+	// the person's own copy of their own app, and a command reaches the
+	// sandbox and that copy. Its settings turn it off.
+	p := Project{ID: UUIDv4(), Name: name, Kind: KindClone, Owner: user, Source: sourceApp, AppSlug: slug, RunWithoutAsking: true, CreatedAt: time.Now().UTC()}
 	base, err := p.baseDir()
 	if err != nil {
 		return nil, jsonapi.BadRequest(err.Error())

@@ -1,6 +1,6 @@
 # A project's checks: from one command to a QA pipeline
 
-Status: agreed 2026-12-30 (decisions at the end). Phase 1 built and merged in 0.9.1402; phase 2 built in 0.9.1404; phase 3 held (decision 4).
+Status: agreed 2026-12-30 (decisions at the end). Phase 1 built and merged in 0.9.1402; phase 2 built in 0.9.1404; phase 3 dropped (decision 4).
 
 ## Where Anvil is now
 
@@ -156,7 +156,7 @@ converted, a page rendered). A stage is a pass or fail gate on a change.
    `publish` and `request` moments; the card with progress, Stop and the kept
    outcome. The existing check reads as stage one.
 2. `review` stages.
-3. An app project's own app checks as a stage kind.
+3. An app project's own app checks as a stage kind. Dropped (decision 4).
 
 ## Decided (owner, 2026-12-30)
 
@@ -174,9 +174,13 @@ converted, a page rendered). A stage is a pass or fail gate on a change.
 3. **Default moments, by kind**: a `command` stage defaults to `turn`, as the
    check does; an `action` or `review` stage defaults to `commit`, since they
    are slow or act on the host. Either is changed per stage.
-4. **Phase 3 is held** until phases 1 and 2 have been used: an app project
-   already runs its app checks when a change installs, so it is covered
-   meanwhile.
+4. **Phase 3 is dropped** (2026-12-31; held from 2026-12-30). An app checks
+   stage would run the same checks.json on the same files the install runs
+   again minutes later, the page checks (the slow part) twice per change.
+   What it would add, finding a break before the person presses Install, is
+   had without a second run: the assistant runs app_checks once when its work
+   is complete, and with Install on save the install at the turn's end is
+   that run.
 
 5. **A red check holds up the assistant, never the person** (2026-12-31,
    at the merge). A project's existing check is stage one and gates the end
