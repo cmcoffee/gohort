@@ -85,3 +85,19 @@ func TestAPageCheckCountsTheWebGLItWasRefused(t *testing.T) {
 	}
 	t.Logf("this browser's WebGL: page %s, frame %s", got, fgot)
 }
+
+// A request cut by the checking machine's network changing says nothing
+// about the page, and is not counted against it: counted, it refused an
+// install for the framework's own long poll. A real failure still is.
+func TestARequestCutByTheMachinesNetworkIsNotThePages(t *testing.T) {
+	for _, e := range []string{"net::ERR_NETWORK_CHANGED", " net::ERR_NETWORK_IO_SUSPENDED "} {
+		if !hostNetworkFailure(e) {
+			t.Errorf("%q was counted against the page", e)
+		}
+	}
+	for _, e := range []string{"net::ERR_CONNECTION_REFUSED", "net::ERR_NAME_NOT_RESOLVED", "net::ERR_FAILED", ""} {
+		if hostNetworkFailure(e) {
+			t.Errorf("%q, a real failure, was let off", e)
+		}
+	}
+}

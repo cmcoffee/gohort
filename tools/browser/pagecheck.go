@@ -174,8 +174,15 @@ func (t *BrowsePageTool) checkPage(target string, cookies []PageCheckCookie, pro
 			delete(pending, e.RequestID)
 			// Canceled loads (navigation churn, aborted fetches) are
 			// browser noise; real transport failures are app defects.
+			// One cut by the machine's network changing is neither: it
+			// says nothing about the page, and counted, it refused an
+			// install for the framework's own long poll.
 			if ok && !e.Canceled {
-				appendCapped(&rep.FailedRequests, fmt.Sprintf("%s → request failed: %s", u, e.ErrorText))
+				if hostNetworkFailure(e.ErrorText) {
+					Debug("[pagecheck] not counted against the page: %s → %s (the checker's network changed)", u, e.ErrorText)
+				} else {
+					appendCapped(&rep.FailedRequests, fmt.Sprintf("%s → request failed: %s", u, e.ErrorText))
+				}
 			}
 			mu.Unlock()
 		},
@@ -421,4 +428,17 @@ func onlyAddress(target string) (func(ip net.IP, port string) bool, error) {
 	return func(ip net.IP, p string) bool {
 		return want != nil && p == port && ip.Equal(want)
 	}, nil
+}
+
+// hostNetworkFailure reports whether a request failed because of the
+// checking machine's network, not the page: Chrome ends whatever is in
+// flight when an interface comes or goes (ERR_NETWORK_CHANGED) or the
+// network is suspended. A page that is checked over loopback cannot cause
+// either.
+func hostNetworkFailure(errText string) bool {
+	switch strings.TrimSpace(errText) {
+	case "net::ERR_NETWORK_CHANGED", "net::ERR_NETWORK_IO_SUSPENDED":
+		return true
+	}
+	return false
 }
