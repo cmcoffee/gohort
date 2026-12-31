@@ -1,4 +1,4 @@
-// Run + RunRegistry — the in-memory ledger that lets an agent turn
+// Run + RunRegistry — the in-memory run registry that lets an agent turn
 // survive the HTTP request that started it. Created when handleSend
 // fires; the agent loop writes SSE frames into the Run's event ring,
 // and HTTP clients (the chat panel's live SSE OR a fresh /api/runs/
@@ -722,7 +722,7 @@ func generateRunID() string {
 	var b [12]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		// Fallback — wall clock + monotonic, still good-enough
-		// uniqueness for an in-memory ledger.
+		// uniqueness for an in-memory registry.
 		Err("[orchestrate.runs] crypto/rand failed: %v", err)
 		t := time.Now().UnixNano()
 		for i := 0; i < 12; i++ {

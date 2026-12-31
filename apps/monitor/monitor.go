@@ -1,7 +1,7 @@
 // Package monitor is a central live-activity dashboard: one page that shows
 // what every agent and app on the deployment is doing right now, and what
-// finished recently, refreshed on an interval. It merges the orchestrate runs
-// ledger and the global live feed into one table (activity.go), keeping
+// finished recently, refreshed on an interval. It merges the orchestrate run
+// registry and the global live feed into one table (activity.go), keeping
 // finished app work for a while itself, since the live feed forgets it.
 //
 // It appears as a "Monitor" tab in the hub nav (WebAppHubTab).

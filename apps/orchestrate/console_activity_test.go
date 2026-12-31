@@ -186,7 +186,7 @@ func TestGoToFromARunIsItsAgent(t *testing.T) {
 	}
 }
 
-// The live feed and the Monitor's ledger both carry where Go to leaves for
+// The live feed and the Monitor's run registry row both carry where Go to leaves for
 // from a run: the conversation of a chat run, the agent's page otherwise.
 func TestARunsLiveEntryAndRowCarryItsAgent(t *testing.T) {
 	app := &OrchestrateApp{}
@@ -219,7 +219,7 @@ func TestARunsLiveEntryAndRowCarryItsAgent(t *testing.T) {
 
 // A custom app's own agent lives only in its app: a run of it goes to the
 // app, from the live feed (where its owner rejoins it, and Go to) and from
-// the Monitor's ledger. The conversation and the agent's page opened Agents
+// the Monitor's run registry row. The conversation and the agent's page opened Agents
 // on an agent its picker does not offer.
 func TestAnAppAgentsRunGoesToItsApp(t *testing.T) {
 	T, udb, user := newTestOrchestrate(t)

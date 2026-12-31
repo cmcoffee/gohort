@@ -32,7 +32,7 @@ func signedIn(t *testing.T, target, user string) *http.Request {
 // One table, running first: the viewer's agent runs, then the rest of the
 // live feed; then everything finished, newest first, agent runs and apps
 // together. A run of the viewer's that is in both feeds is listed once, from
-// the ledger, which has its trace and its Cancel.
+// the run registry, which has its trace and its Cancel.
 func TestRunningFirstThenFinishedNewestFirst(t *testing.T) {
 	now := time.Now()
 	agents := []orchestrate.ActivityRow{
@@ -112,7 +112,7 @@ func TestRunningFirstThenFinishedNewestFirst(t *testing.T) {
 // The live feed forgets an app's work the moment it finishes; the Monitor
 // keeps it for a while, but only work with a page to open, not a peer
 // borrowing the model or something that was only ever queued, and never an
-// agent run, which the ledger keeps with how it ended.
+// agent run, which the run registry keeps with how it ended.
 func TestFinishedWorkIsKeptForAWhile(t *testing.T) {
 	var l workLog
 	t0 := time.Now()

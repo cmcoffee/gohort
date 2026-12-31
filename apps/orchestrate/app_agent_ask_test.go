@@ -44,7 +44,7 @@ func TestAnAppAskUsesTheAgentsVoiceButNoTools(t *testing.T) {
 	}
 }
 
-// An ask is a run in the ledger, under the person who asked, so the live pill
+// An ask is a run in the run registry, under the person who asked, so the live pill
 // shows the app's agent working: it answered every click with the pill dark.
 func TestAnAppAskIsARunUnderWhoAsked(t *testing.T) {
 	root := depStores(t, "alice")

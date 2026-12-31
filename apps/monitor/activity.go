@@ -2,7 +2,7 @@ package monitor
 
 // The Monitor's one table: everything running, then what finished recently.
 //
-// Two feeds meet here. Agent runs come from orchestrate's runs ledger, which
+// Two feeds meet here. Agent runs come from orchestrate's run registry, which
 // knows a run's sub-agents, whether it can be stopped, its trace, and how it
 // ended. Everything else (apps, pipelines, queued work, peers borrowing this
 // machine) comes from the live feed, which knows only what is running NOW: an
@@ -11,8 +11,8 @@ package monitor
 // the recent ones with when it ended.
 //
 // An agent run is in both feeds. Its live entry points at its own row here
-// (/monitor?run=), so that entry is left out for a run the ledger already
-// lists. Someone else's run is not in this viewer's ledger, so it stays, as
+// (/monitor?run=), so that entry is left out for a run the registry already
+// lists. Someone else's run is not in this viewer's part of the registry, so it stays, as
 // the live feed shows it: masked, with no trace and no Stop.
 
 import (
@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	// keepFor is how long finished app work stays listed (the runs ledger's
+	// keepFor is how long finished app work stays listed (the run registry's
 	// default for agent runs, so the two kinds leave together), and keepMost
 	// how many such entries at most.
 	keepFor  = 30 * time.Minute
@@ -106,7 +106,7 @@ func isRunEntry(e LiveEntry) bool { return strings.HasPrefix(e.URL, runLinkPrefi
 // was running, not waiting in a queue, when last seen, and it has a page to
 // open, where its result is. Work with nowhere to go (a peer borrowing the
 // model, a turn with no page) says nothing once it has ended. An agent run is
-// never kept here: the runs ledger keeps it, with how it ended.
+// never kept here: the run registry keeps it, with how it ended.
 func worthKeeping(e LiveEntry) bool {
 	return !e.Queued && !isRunEntry(e) && (e.URL != "" || e.Path != "")
 }
@@ -194,7 +194,7 @@ func (T *MonitorApp) watch() {
 	})
 }
 
-// agentActivity is the viewer's agent runs from orchestrate's ledger, or none
+// agentActivity is the viewer's agent runs from orchestrate's run registry, or none
 // when orchestrate is not running here.
 func agentActivity(user, run string) []orchestrate.ActivityRow {
 	o, ok := FindAgentAs[*orchestrate.OrchestrateApp]("orchestrate")
@@ -229,7 +229,7 @@ func (T *MonitorApp) handleActivity(c *jsonapi.Call) ([]monitorRow, error) {
 	run := strings.TrimSpace(c.R.URL.Query().Get("run"))
 	agents := agentActivity(c.User, run)
 	if run != "" {
-		// One run and what it started: the ledger is the whole answer.
+		// One run and what it started: the registry is the whole answer.
 		return T.rows(c.R, agents, nil, nil, time.Now()), nil
 	}
 	now := time.Now()
@@ -239,7 +239,7 @@ func (T *MonitorApp) handleActivity(c *jsonapi.Call) ([]monitorRow, error) {
 }
 
 // RecentlyFinished is the work that finished most recently, newest first, at
-// most n, as this viewer may see it: their own agent runs from the ledger
+// most n, as this viewer may see it: their own agent runs from the run registry
 // (each leading to its row here) and the app work this page keeps, masked as
 // the live feed masks it. The dashboard's Running now keeps the last few in
 // view below what runs; core asks for them by this method.
@@ -280,7 +280,7 @@ func lastFinished(rows []monitorRow, n int) []LiveEntry {
 func (T *MonitorApp) rows(r *http.Request, agents []orchestrate.ActivityRow, entries []LiveEntry, ended []seenWork, now time.Time) []monitorRow {
 	running, done := []monitorRow{}, []monitorRow{}
 	listed := map[string]bool{}
-	// The ledger answers with the viewer's own runs alone: each is theirs,
+	// The registry answers with the viewer's own runs alone: each is theirs,
 	// when there is someone signed in for it to be.
 	signedIn := AuthCurrentUser(r) != ""
 	for _, a := range agents {
@@ -297,7 +297,7 @@ func (T *MonitorApp) rows(r *http.Request, agents []orchestrate.ActivityRow, ent
 	var feed []LiveEntry
 	for _, e := range entries {
 		if isRunEntry(e) && listed[e.ID] {
-			continue // the viewer's own run: its ledger row above says more
+			continue // the viewer's own run: its registry row above says more
 		}
 		feed = append(feed, e)
 	}

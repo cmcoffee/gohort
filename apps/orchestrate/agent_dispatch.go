@@ -648,7 +648,7 @@ func (T *OrchestrateApp) runAgentSyncConfirm(ctx context.Context, agentOwner, ru
 // the alternatives of a flag on the agent record (wrong owner) or a context
 // value (invisible at the call site).
 //
-// liveRun is the caller's own entry in the runs ledger when the caller already
+// liveRun is the caller's own entry in the run registry when the caller already
 // registered this turn (a standing fire does, under its schedule's name), and
 // nil otherwise. Given one, this run reports its progress there instead of
 // registering a second: the fire and the dispatch it makes are one piece of
@@ -919,7 +919,7 @@ func (sd *syncDispatch) buildSession() {
 func (sd *syncDispatch) startLiveRun() {
 	T := sd.T
 	message := sd.message
-	// Register this dispatch in the runs ledger so a delegated sub-agent shows
+	// Register this dispatch in the run registry so a delegated sub-agent shows
 	// in the live ribbon / "Active now" like any other run, nested under the run
 	// that spawned it (parentRunFromCtx). Created HERE — before the sub-agent's
 	// tools are built below — and the ctx re-tagged with THIS run's ID, so a
@@ -2009,7 +2009,7 @@ func (cr *continuingRun) buildSession() {
 func (cr *continuingRun) startLiveRun() {
 	run := cr.run
 	T := cr.T
-	// Register this channel/dispatch turn in the runs ledger, nested under the
+	// Register this channel/dispatch turn in the run registry, nested under the
 	// run that spawned it (parentRunFromCtx). Created BEFORE the sub-agent's
 	// tools build below, with ctx re-tagged to THIS run's ID, so a dispatch the
 	// sub-agent makes nests one level deeper. Kind defaults to "dispatch"; the

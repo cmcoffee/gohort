@@ -169,7 +169,7 @@ func init() {
 type OrchestrateApp struct {
 	AppCore
 
-	// Runs is the in-memory ledger of in-flight + recently-completed
+	// Runs is the in-memory run registry of in-flight + recently-completed
 	// agent turns (see runs.go). Lazily initialized on first access
 	// via runsRegistry() so handlers don't have to care whether the
 	// app was bootstrapped through Init() or a hot-reload path that
