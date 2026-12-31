@@ -77,8 +77,9 @@ through the same fetch). **Phase 2 is connections** (built in 0.9.1083): a field
 Base URL is `tls://host:port` or `starttls://host:port` is a server, not a website. A tool declares
 `connect:<name>` and calls `gohort.connect("<name>")`, which asks the run's relay for the
 connection (the credential named in a header, the run's relay token as the proxy password). gohort
-dials the server (public addresses only for a person's own credential), does the TLS with the
-certificate checked, and hands the tool a socket it speaks the protocol over in plain text. On a
+dials the server (anywhere on this network or the internet, never a cloud metadata address,
+checked on the address dialled), does the TLS with the certificate checked, and hands the tool
+a socket it speaks the protocol over in plain text. On a
 `starttls://` server the tool says STARTTLS itself, reads the server's yes, and calls
 `gohort.starttls(sock)`; gohort then makes the handshake. Stand-ins are swapped in what the tool
 sends **only once the connection is encrypted**, so a secret never crosses the network in the
