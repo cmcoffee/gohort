@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"net"
@@ -2979,4 +2980,49 @@ func RecordActivity(r *http.Request, kind, user, detail string) {
 		e.Browser = r.UserAgent()
 	}
 	activity.Record(db, e)
+}
+
+// externalURL is the address the administrator gave this site (Admin >
+// Overview > Site), without a trailing slash. Empty when none is set.
+func externalURL() string {
+	if AuthDB == nil {
+		return ""
+	}
+	db := AuthDB()
+	if db == nil {
+		return ""
+	}
+	var ext string
+	db.Get(WebTable, "external_url", &ext)
+	return strings.TrimRight(strings.TrimSpace(ext), "/")
+}
+
+// errSiteHost is SiteBase's refusal of a Host it cannot build an address on.
+var errSiteHost = errors.New("this page's address is not one a provider can be sent back to: set this site's External URL (Admin > Overview > Site)")
+
+// SiteBase is this site's own address, as a provider or service is given it:
+// the External URL when one is set, else the scheme and Host this request
+// came in on. The Host is whatever the client sent, so only a plain host or
+// host:port is taken; anything else (a path, a user, a query) is refused
+// rather than written into a callback.
+func SiteBase(r *http.Request) (string, error) {
+	if ext := externalURL(); ext != "" {
+		return ext, nil
+	}
+	if !plainHost(r.Host) {
+		return "", errSiteHost
+	}
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host, nil
+}
+
+// plainHost reports whether h is a host or host:port and nothing more: it
+// parses as the authority of a URL and is the whole of it, which a user, a
+// path, a query, an escape or a character no host has is not.
+func plainHost(h string) bool {
+	u, err := url.Parse("//" + h)
+	return err == nil && u.Host == h && u.Hostname() != ""
 }

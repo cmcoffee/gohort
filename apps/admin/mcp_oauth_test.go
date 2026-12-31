@@ -36,10 +36,14 @@ func TestBothMCPRedirectURIsAreDocumentedWhereTheyAreRegistered(t *testing.T) {
 	// reason the per-user flow cannot share it. If this ever stops being
 	// true the two paths could merge, and the help above would be wrong.
 	r := httptest.NewRequest("GET", "/admin/api/mcp-servers/oauth/callback", nil)
-	if strings.Contains(mcpOAuthCallbackURL(r), "/account/") {
+	callback, err := mcpOAuthCallbackURL(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(callback, "/account/") {
 		t.Error("the admin flow should keep its own callback path")
 	}
-	if !strings.HasSuffix(mcpOAuthCallbackURL(r), "/admin/api/mcp-servers/oauth/callback") {
-		t.Errorf("unexpected admin callback: %s", mcpOAuthCallbackURL(r))
+	if !strings.HasSuffix(callback, "/admin/api/mcp-servers/oauth/callback") {
+		t.Errorf("unexpected admin callback: %s", callback)
 	}
 }

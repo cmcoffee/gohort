@@ -96,37 +96,30 @@ func (T *Account) Routes() {
 	T.HandleFunc("/", T.servePage)
 }
 
-// accountBaseURL is the absolute site base for OAuth redirect URIs. Prefers the
-// admin External URL (must match what the admin registered with the provider);
-// falls back to the request's scheme+host.
-func accountBaseURL(r *http.Request) string {
-	base := ""
-	if db := AuthDB(); db != nil {
-		var ext string
-		db.Get(WebTable, "external_url", &ext)
-		base = strings.TrimRight(strings.TrimSpace(ext), "/")
+// accountCallback is an absolute redirect URI on this site (SiteBase): the
+// External URL when one is set, which must match what the provider holds,
+// else the request's scheme and Host, refused when that Host is not plain.
+func accountCallback(r *http.Request, path string) (string, error) {
+	base, err := SiteBase(r)
+	if err != nil {
+		return "", err
 	}
-	if base == "" {
-		scheme := "https"
-		if r.TLS == nil && r.Header.Get("X-Forwarded-Proto") != "https" {
-			scheme = "http"
-		}
-		base = scheme + "://" + r.Host
-	}
-	return base
+	return base + path, nil
 }
 
 // oauthCallbackURI is the absolute redirect URI the SecureAPI OAuth provider
 // sends the user back to.
-func oauthCallbackURI(r *http.Request) string { return accountBaseURL(r) + "/account/oauth/callback" }
+func oauthCallbackURI(r *http.Request) (string, error) {
+	return accountCallback(r, "/account/oauth/callback")
+}
 
 // mcpConnectCallbackURI is the absolute redirect URI for the per-user MCP OAuth
 // consent flow. This is the CANONICAL per-user MCP callback — the account panel
 // and the inline chat Connect prompt both route through /account/mcp/connect, so
 // the registered redirect_uri stays consistent regardless of entry point. (A
 // provider with a pre-registered client must allow this path in its OAuth app.)
-func mcpConnectCallbackURI(r *http.Request) string {
-	return accountBaseURL(r) + "/account/mcp/callback"
+func mcpConnectCallbackURI(r *http.Request) (string, error) {
+	return accountCallback(r, "/account/mcp/callback")
 }
 
 // handleOAuthStart begins the consent flow for ?cred=<name>: mints state + PKCE
@@ -149,7 +142,12 @@ func (T *Account) handleOAuthStart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this integration is not available to you", http.StatusForbidden)
 		return
 	}
-	authURL, err := Secure().OAuthStart(c, user, oauthCallbackURI(r))
+	callback, err := oauthCallbackURI(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	authURL, err := Secure().OAuthStart(c, user, callback)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -203,8 +201,13 @@ func (T *Account) handleMCPConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// One of the person's own MCP servers (Extensions > Integrations).
+	callback, err := mcpConnectCallbackURI(r)
+	if err != nil {
+		mcpConnectResultPage(w, "Could not start signing in to "+server+":\n\n"+err.Error())
+		return
+	}
 	if r.URL.Query().Get("own") == "1" {
-		authURL, err := mcppersonal.StartConnect(user, server, mcpConnectCallbackURI(r))
+		authURL, err := mcppersonal.StartConnect(user, server, callback)
 		if err != nil {
 			mcpConnectResultPage(w, "Could not start signing in to "+server+":\n\n"+err.Error())
 			return
@@ -225,7 +228,7 @@ func (T *Account) handleMCPConnect(w http.ResponseWriter, r *http.Request) {
 			"Close this window; if an agent cannot reach it, that is for an administrator to fix.")
 		return
 	}
-	authURL, err := MCP().StartOAuth(user, server, mcpConnectCallbackURI(r))
+	authURL, err := MCP().StartOAuth(user, server, callback)
 	if err != nil {
 		mcpConnectResultPage(w, "Could not start authorization for "+server+":\n\n"+err.Error())
 		return

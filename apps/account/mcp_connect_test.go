@@ -48,3 +48,23 @@ func TestTheConnectPopupAlwaysRendersAPage(t *testing.T) {
 		t.Error("the message is not escaped")
 	}
 }
+
+// A callback is built on the Host the client sent when no External URL is
+// set, so one that is not a plain host is refused, on both callbacks.
+func TestACallbackIsNotBuiltOnAForgedHost(t *testing.T) {
+	r := httptest.NewRequest("GET", "/account/mcp/connect?server=tracker", nil)
+	r.Host = "gohort.example.com"
+	if got, err := mcpConnectCallbackURI(r); err != nil || got != "http://gohort.example.com/account/mcp/callback" {
+		t.Errorf("MCP callback: %q, %v", got, err)
+	}
+	if got, err := oauthCallbackURI(r); err != nil || got != "http://gohort.example.com/account/oauth/callback" {
+		t.Errorf("OAuth callback: %q, %v", got, err)
+	}
+	r.Host = "me@evil.example/x"
+	if got, err := mcpConnectCallbackURI(r); err == nil {
+		t.Errorf("MCP callback built on a forged Host: %q", got)
+	}
+	if got, err := oauthCallbackURI(r); err == nil {
+		t.Errorf("OAuth callback built on a forged Host: %q", got)
+	}
+}

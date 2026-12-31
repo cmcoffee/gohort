@@ -420,7 +420,7 @@ func (h Webhook) Address(base string) (string, bool) {
 }
 
 // AddressFor is the address to give the service, as the page asking shows
-// it: through its peer relay, or at this site's address (SiteAddress). Not
+// it: through its peer relay, or at this site's address (SiteBase). Not
 // ok, the text says why there is none to give: the relay has not connected,
 // or this page was opened at an address only this network can reach and no
 // External URL says the public one. A service outside cannot post to
@@ -436,7 +436,11 @@ func (h Webhook) AddressFor(r *http.Request) (string, bool) {
 	if host, local := localOnlyHost(r); local && !externalURLSet() {
 		return host + " is this network's own address, which a service outside cannot reach: set this site's public address as its External URL (Administrator > Overview > Site), or reach it through a peer relay", false
 	}
-	return h.Address(SiteAddress(r))
+	base, err := SiteBase(r)
+	if err != nil {
+		return err.Error(), false
+	}
+	return h.Address(base)
 }
 
 // Relays are the peer relays this site may be reached through: approved
@@ -532,20 +536,4 @@ func randomHex(n int) string {
 	b := make([]byte, n)
 	rand.Read(b)
 	return hex.EncodeToString(b)
-}
-
-// SiteAddress is this instance's own address, as a service is given it: the
-// one the administrator set, else the one this page was reached at.
-func SiteAddress(r *http.Request) string {
-	if db := AuthDB(); db != nil {
-		var ext string
-		if db.Get(WebTable, "external_url", &ext) && strings.TrimSpace(ext) != "" {
-			return strings.TrimRight(strings.TrimSpace(ext), "/")
-		}
-	}
-	scheme := "https"
-	if r.TLS == nil && !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-		scheme = "http"
-	}
-	return scheme + "://" + r.Host
 }

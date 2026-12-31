@@ -1455,6 +1455,13 @@ func (m *MCPManager) startOAuth(cfg MCPServerConfig, st MCPOAuthStart) (string, 
 				disc.ClientSecret = strings.TrimSpace(st.ClientSecret)
 			}
 		} else {
+			// The first registration fixes where an administrator's server
+			// sends everyone's consents. With no External URL that address
+			// comes from this request's Host, which the client chose, so a
+			// person who is not an administrator does not get to make it.
+			if !personal && externalURL() == "" && !UserIsAdmin(user) {
+				return "", fmt.Errorf("this server's OAuth client is not registered yet, and this site has no External URL to register it at: an administrator connects it first (Admin > MCP Servers), or sets External URL in Admin > Overview > Site")
+			}
 			all := MCPRedirectURIs(redirectURI)
 			clientID, clientSecret, err := mcpRegisterClient(ctx, disc.RegistrationEndpoint, all...)
 			if err != nil {

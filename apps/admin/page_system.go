@@ -93,7 +93,7 @@ func (a *AdminApp) systemSections() []ui.Section {
 					{Field: "external_url", Label: "External URL", Type: "text",
 						Placeholder: "https://gohort.example.com",
 						Help:        "This site's public address, with https://. Links in emails, and the address given to services that post here (a Teams bot's messaging endpoint, a webhook) are built from it.",
-						Detail:      "Blank, they use the address the page was opened at, which is wrong when that is 127.0.0.1 or a name only your network knows: a bot or webhook then says so instead of showing an address that cannot work. A site with no public address can be reached through a peer instead (Peers, Relay)."},
+						Detail:      "Blank, they use the address the page was opened at, which is wrong when that is 127.0.0.1 or a name only your network knows: a bot or webhook then says so instead of showing an address that cannot work. A site with no public address can be reached through a peer instead (Peers, Relay).\n\nSign-ins (OAuth) are sent back to it too. Blank, the first sign-in to an administrator's MCP server is an administrator's, since the address it is registered at would otherwise come from whoever connected first."},
 					{Field: "timezone", Label: "Timezone", Type: "select",
 						Options: TimezoneSelectOptions("System default (host zone)"),
 						Help:    "Deployment timezone for day boundaries, schedules, and displayed times.",

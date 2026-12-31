@@ -1372,3 +1372,47 @@ func TestLogoutRefusesCrossOriginPost(t *testing.T) {
 		t.Error("the page's own logout left the session alive")
 	}
 }
+
+// A callback is built from the Host the client sent when no External URL is
+// set, so only a plain host or host:port is taken. The External URL, when set,
+// is the address whatever the request says.
+func TestSiteBaseTakesOnlyAPlainHost(t *testing.T) {
+	auth := &DBase{Store: kvlite.MemStore()}
+	prev := AuthDB
+	AuthDB = func() Database { return auth }
+	t.Cleanup(func() { AuthDB = prev })
+
+	at := func(host, proto string) (string, error) {
+		r := httptest.NewRequest("GET", "/account/mcp/connect", nil)
+		r.Host = host
+		if proto != "" {
+			r.Header.Set("X-Forwarded-Proto", proto)
+		}
+		return SiteBase(r)
+	}
+	for host, want := range map[string]string{
+		"gohort.lan:8080": "http://gohort.lan:8080",
+		"10.0.0.5":        "http://10.0.0.5",
+		"[::1]:8080":      "http://[::1]:8080",
+	} {
+		if got, err := at(host, ""); err != nil || got != want {
+			t.Errorf("Host %q: %q, %v; want %q", host, got, err, want)
+		}
+	}
+	if got, _ := at("gohort.example.com", "https"); got != "https://gohort.example.com" {
+		t.Errorf("behind an https proxy: %q", got)
+	}
+	for _, host := range []string{"", "evil.example/x", "me@evil.example", "evil.example?x=1", "evil.example#f", "a b", `evil.example\x`, "%65vil.example", ":8080"} {
+		if got, err := at(host, ""); !errors.Is(err, errSiteHost) {
+			t.Errorf("Host %q was taken: %q, %v", host, got, err)
+		}
+	}
+
+	auth.Set(WebTable, "external_url", " https://gohort.example.com/ ")
+	if externalURL() != "https://gohort.example.com" {
+		t.Errorf("External URL read as %q", externalURL())
+	}
+	if got, err := at("me@evil.example", ""); err != nil || got != "https://gohort.example.com" {
+		t.Errorf("with an External URL set the request's Host still counted: %q, %v", got, err)
+	}
+}

@@ -26,7 +26,12 @@ func (a *AdminApp) handleMCPOAuthStart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not logged in", http.StatusUnauthorized)
 		return
 	}
-	authURL, err := MCP().StartOAuth(user, name, mcpOAuthCallbackURL(r))
+	callback, err := mcpOAuthCallbackURL(r)
+	if err != nil {
+		mcpOAuthResultPage(w, "Could not start authorization for "+name+":\n\n"+err.Error())
+		return
+	}
+	authURL, err := MCP().StartOAuth(user, name, callback)
 	if err != nil {
 		mcpOAuthResultPage(w, "Could not start authorization for "+name+":\n\n"+err.Error())
 		return
@@ -70,26 +75,17 @@ func (a *AdminApp) handleMCPOAuthCallback(w http.ResponseWriter, r *http.Request
 	mcpOAuthResultPage(w, "Connected. You can close this tab and return to Admin -> MCP Servers.")
 }
 
-// mcpOAuthCallbackURL builds the absolute callback URL from the request.
-// Must be https or localhost (OAuth 2.1 + Atlassian requirement); plain
-// http on a non-local host will be rejected by the authorization server.
-func mcpOAuthCallbackURL(r *http.Request) string {
-	// The configured External URL first, as the account flow does: the
-	// request's Host is whatever the client sent.
-	if AuthDB != nil {
-		if db := AuthDB(); db != nil {
-			var ext string
-			db.Get(WebTable, "external_url", &ext)
-			if ext = strings.TrimRight(strings.TrimSpace(ext), "/"); ext != "" {
-				return ext + "/admin/api/mcp-servers/oauth/callback"
-			}
-		}
+// mcpOAuthCallbackURL is the absolute callback URL on this site (SiteBase:
+// the External URL first, as the account flow does, since the request's Host
+// is whatever the client sent). Must be https or localhost (OAuth 2.1 +
+// Atlassian requirement); plain http on a non-local host will be rejected by
+// the authorization server.
+func mcpOAuthCallbackURL(r *http.Request) (string, error) {
+	base, err := SiteBase(r)
+	if err != nil {
+		return "", err
 	}
-	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-		scheme = "https"
-	}
-	return scheme + "://" + r.Host + "/admin/api/mcp-servers/oauth/callback"
+	return base + "/admin/api/mcp-servers/oauth/callback", nil
 }
 
 // mcpOAuthResultPage renders a minimal self-contained result page (no

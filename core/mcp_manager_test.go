@@ -705,3 +705,67 @@ func TestARemoteServersToolTextIsDefusedAndClipped(t *testing.T) {
 		t.Errorf("plain text changed: %q", got)
 	}
 }
+
+// With no External URL, the first registration of an administrator's server
+// takes its callback from the Host the requester sent, and fixes where every
+// later consent is sent. Only an administrator makes it; anyone connects once
+// it is made, and anyone makes it once an External URL says the address.
+// A person's own server is theirs to register.
+func TestOnlyAnAdministratorRegistersAnAdministratorsServerFirst(t *testing.T) {
+	as := newStubAS(t)
+	defer as.Close()
+	auth := &DBase{Store: kvlite.MemStore()}
+	AuthSetUser(auth, "boss", "pw", true)
+	AuthSetUser(auth, "dana", "pw", false)
+	prevAuth := AuthDB
+	AuthDB = func() Database { return auth }
+	t.Cleanup(func() { AuthDB = prevAuth })
+
+	rsMux := http.NewServeMux()
+	rs := httptest.NewServer(rsMux)
+	defer rs.Close()
+	rsMux.HandleFunc("/.well-known/oauth-protected-resource", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"resource": rs.URL + "/mcp", "authorization_servers": []string{as.URL}})
+	})
+
+	m := &MCPManager{db: &DBase{Store: kvlite.MemStore()}, oauthPending: map[string]mcpPendingAuth{}}
+	cfg := MCPServerConfig{Name: "tracker", URL: rs.URL + "/mcp", AuthMode: MCPAuthOAuth}
+	start := func(server, user, host string) error {
+		c := cfg
+		c.Name = server
+		_, err := m.startOAuth(c, MCPOAuthStart{User: user, RedirectURI: "https://" + host + "/account/mcp/callback"})
+		return err
+	}
+	registered := func(server string) []string {
+		oc, _ := m.loadOAuthCfg(server)
+		return oc.RegisteredRedirects
+	}
+
+	if err := start("tracker", "dana", "evil.example"); err == nil || !strings.Contains(err.Error(), "an administrator connects it first") {
+		t.Fatalf("a non-administrator registered an administrator's server first: %v", err)
+	}
+	if got := registered("tracker"); len(got) != 0 {
+		t.Fatalf("the refused sign-in registered a client anyway: %v", got)
+	}
+	if err := start("tracker", "boss", "gohort.example.com"); err != nil {
+		t.Fatalf("the administrator's first sign-in: %v", err)
+	}
+	if got := registered("tracker"); len(got) == 0 || !strings.HasPrefix(got[0], "https://gohort.example.com/") {
+		t.Fatalf("registered for %v", got)
+	}
+	if err := start("tracker", "dana", "gohort.example.com"); err != nil {
+		t.Errorf("once registered, anyone connects: %v", err)
+	}
+
+	// A person's own server is theirs: no administrator needed.
+	own := MCPOAuthStart{User: "dana", Server: "personal:dana/x", URL: cfg.URL, RedirectURI: "https://gohort.example.com/account/mcp/callback"}
+	if _, err := m.StartOAuthFor(own); err != nil {
+		t.Errorf("a person's own server asked for an administrator: %v", err)
+	}
+
+	// An External URL says the address, so the first sign-in may be anyone's.
+	auth.Set(WebTable, "external_url", "https://gohort.example.com")
+	if err := start("wiki", "dana", "gohort.example.com"); err != nil {
+		t.Errorf("with an External URL set, a non-administrator's first sign-in: %v", err)
+	}
+}

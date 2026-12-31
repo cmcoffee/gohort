@@ -609,6 +609,9 @@ func TestAnAddressOnlyThisNetworkKnowsIsNotGiven(t *testing.T) {
 	if addr, ok := h.AddressFor(at("gohort.example.com")); !ok || addr != "http://gohort.example.com/hook/gh-abc" {
 		t.Errorf("a public name gave %q %v", addr, ok)
 	}
+	if addr, ok := h.AddressFor(at("me@evil.example")); ok || !strings.Contains(addr, "External URL") {
+		t.Errorf("a Host that is not a plain host gave %q %v", addr, ok)
+	}
 	AuthDB().Set(WebTable, "external_url", "https://bots.example.com/")
 	if addr, ok := h.AddressFor(at("127.0.0.1:8080")); !ok || addr != "https://bots.example.com/hook/gh-abc" {
 		t.Errorf("with an External URL set: %q %v", addr, ok)

@@ -177,7 +177,13 @@ func TestAnOAuthClientTakesANewServiceName(t *testing.T) {
 	}
 
 	// An administrator's server keeps its client while anyone else is signed
-	// in to it, and takes the new name once nobody is.
+	// in to it, and takes the new name once nobody is. Alice is an
+	// administrator: with no External URL, only one registers it first.
+	auth := &DBase{Store: kvlite.MemStore()}
+	AuthSetUser(auth, "alice", "pw", true)
+	prevAuth := AuthDB
+	AuthDB = func() Database { return auth }
+	defer func() { AuthDB = prevAuth }()
 	admin := MCPServerConfig{Name: "tracker", URL: rs.URL + "/mcp", AuthMode: MCPAuthOAuth}
 	if _, err := m.startOAuth(admin, MCPOAuthStart{User: "alice", RedirectURI: st.RedirectURI}); err != nil {
 		t.Fatal(err)

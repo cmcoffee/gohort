@@ -19,6 +19,7 @@ Your agents can use services on your behalf: an API, an MCP server, a messaging 
 
 - Keys are stored for you and never shown to an agent.
 - If someone shared an agent with you that uses their account, connecting your own here makes its calls go out as you.
+- An MCP server an administrator added may say an administrator connects it first. That happens once, on a site with no External URL: ask an administrator to press **Connect** on it in **Admin › MCP Servers**, then connect yours.
 
 ## Related
 
