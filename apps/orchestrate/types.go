@@ -502,13 +502,18 @@ type AgentRecord struct {
 	// "give me a fresh-slate answer, ignore my own prior derivations."
 	DisableInferred bool `json:"disable_inferred,omitempty"`
 
-	// DisableLedger turns OFF the agent's ledger (ledger.go): no ledger tool
-	// in its chats or on its scheduled tasks, no ledger line under a task's
-	// notes, and no notes refusal pointing at it. What it holds is kept, and
-	// Open ledger still shows it to the owner; switching it back on brings
-	// it back. Stored as a negative, like DisableInferred, so a saved agent
-	// reads as on.
-	DisableLedger bool `json:"disable_ledger,omitempty"`
+	// DisableLedger turns OFF the agent's key-value store (kv_store.go): no
+	// kv_store tool in its chats or on its scheduled tasks, no key-value store
+	// line under a task's notes, and no notes refusal pointing at it. What it
+	// holds is kept, and Open key-value store still shows it to the owner;
+	// switching it back on brings it back. Stored as a negative, like
+	// DisableInferred, so a saved agent reads as on.
+	//
+	// The Go name is the store's name before 0.9.1396 (the Ledger), kept on
+	// purpose: records are stored with gob, which matches a field by its Go
+	// name, so renaming it would read every saved agent as switched on. The
+	// JSON key, which is all a person or an agent sees, is disable_kv_store.
+	DisableLedger bool `json:"disable_kv_store,omitempty"`
 
 	// ContextDepth caps how many recent messages a persistent thread keeps
 	// verbatim in the run-view — the Cortex home thread AND each Channel

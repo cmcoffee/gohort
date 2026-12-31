@@ -316,7 +316,7 @@ const extractAssistantLabel = "ASSISTANT SAID:"
 // something: the agent's own memory and graph, and finding a tool. A reply
 // that only consulted those is still the agent's recollection.
 var graphUngroundingTools = map[string]bool{
-	"remember": true, "recall": true, "forget": true, "ledger": true,
+	"remember": true, "recall": true, "forget": true, "kv_store": true,
 	"recall_about": true, "link_entities": true, "forget_graph": true,
 	"find_tools": true,
 }

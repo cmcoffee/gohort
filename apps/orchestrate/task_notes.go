@@ -36,11 +36,11 @@ import (
 // owner keeps the tenancy the records already have.
 type taskNotes struct {
 	ns string
-	// owner: whose task it is, whose zone its ledger reads and shows an
+	// owner: whose task it is, whose zone its key-value store reads and shows an
 	// expiry in.
 	owner string
-	// agent and name: the agent that runs it, whose ledger its runs use, and
-	// what it is called, which each entry they set records (ledger.go).
+	// agent and name: the agent that runs it, whose key-value store its runs use, and
+	// what it is called, which each entry they set records (kv_store.go).
 	agent, name string
 	// group: the row is a link group's shared note (schedule_links.go), which
 	// every member reads and writes while it is linked.
@@ -86,12 +86,12 @@ func (t taskNotes) block() string {
 	if t.group {
 		block = notes.RenderLinkNotesBlock(t.load(), f)
 	}
-	// The run's ledger rides beside the notes as one line: how many, in which
-	// lists, and that they are looked up, never read here (ledger.go).
-	if !f.Ledger {
+	// The run's key-value store rides beside the notes as one line: how many, in which
+	// lists, and that they are looked up, never read here (kv_store.go).
+	if !f.KVStore {
 		return block
 	}
-	return block + "\n\n" + notes.LedgerLine(t.ledger().store().Lists())
+	return block + "\n\n" + notes.KVLine(t.kvStore().store().Lists())
 }
 
 // tool is update_notes bound to THIS task. Same name as the agent-wide tool on
@@ -103,13 +103,13 @@ func (t taskNotes) tool() []AgentToolDef {
 		return nil
 	}
 	c := taskNotesCopy
-	var ledger ledgerScope
-	if t.ledgerOff() {
-		// No ledger to point at: an id list over the limit is condensed
+	var kvStore kvScope
+	if t.kvOff() {
+		// No key-value store to point at: an id list over the limit is condensed
 		// around like any section, and no section is refused as a copy.
-		c.ledger = ""
-	} else if ledger = t.ledger(); ledger.live() {
-		c.lists = func() []notes.LedgerList { return ledger.store().Lists() }
+		c.kvStore = ""
+	} else if kvStore = t.kvStore(); kvStore.live() {
+		c.lists = func() []notes.KVList { return kvStore.store().Lists() }
 	}
 	update := AgentToolDef{
 		Tool: Tool{
@@ -121,23 +121,23 @@ func (t taskNotes) tool() []AgentToolDef {
 		},
 		Handler: notesWriteHandler(RootDB, t.ns, "", c, t.cap()),
 	}
-	if c.ledger == "" {
+	if c.kvStore == "" {
 		return []AgentToolDef{update}
 	}
-	return []AgentToolDef{update, ledgerToolDef(ledger)} // its ledger comes with its notes (ledger.go)
+	return []AgentToolDef{update, kvToolDef(kvStore)} // its key-value store comes with its notes (kv_store.go)
 }
 
 // wrongElsewhere is what else does not belong in a task's notes, where the
 // run has a place for it: a lesson (pinned memory) and items by id (the
-// ledger).
+// key-value store).
 func (t taskNotes) wrongElsewhere() string {
 	f := t.frame()
 	s := ""
 	if f.Remember {
 		s += ", a lesson every run should know (remember)"
 	}
-	if f.Ledger {
-		s += ", a list of items handled or to skip by id (ledger)"
+	if f.KVStore {
+		s += ", a list of items handled or to skip by id (kv_store)"
 	}
 	return s
 }
@@ -152,9 +152,9 @@ func (t taskNotes) drop() {
 	}
 	SaveOperatingNotes(RootDB, t.ns, "")
 	// Its entries are its agent's and stay with the agent, where its other
-	// tasks still read them; only a ledger of its own from before that, never
-	// moved, ends with it (ledger.go).
-	t.ownLedger().Drop()
+	// tasks still read them; only a key-value store of its own from before that, never
+	// moved, ends with it (kv_store.go).
+	t.ownKV().Drop()
 }
 
 // --- the task in scope for a fire ------------------------------------------

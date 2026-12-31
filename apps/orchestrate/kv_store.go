@@ -1,29 +1,29 @@
-// Ledger: the ledger tool, exact entries an agent keeps for itself in named
+// Key-value store: the kv_store tool, exact entries an agent keeps for itself in named
 // lists.
 //
 // Notes are read whole on every run and capped small, so a list of handled
 // items outgrows them: a scheduled agent kept the posts it had answered in its
 // notes, the list passed the cap, and 13 of 20 runs had the notes write
-// refused. Ledger entries are looked up by key and never ride the prompt, so
+// refused. Key-value store entries are looked up by key and never ride the prompt, so
 // the notes keep the playbook (what each list means, when to check) and the
-// entries live here. The store is core/notes/ledger.go.
+// entries live here. The store is core/notes/kvstore.go.
 //
-// Every entry is in a named list (replied, skip), each up to notes.LedgerCap,
-// and an entry may expire. There is one ledger per agent, "agent:<id>" in its
+// Every entry is in a named list (replied, skip), each up to notes.KVCap,
+// and an entry may expire. There is one key-value store per agent, "agent:<id>" in its
 // memory store, so the agent never chooses (0.9.1328):
 //   - a scheduled run that carries its task's notes gets it beside its
-//     update_notes (taskNotes.ledger); each entry it sets records the task
+//     update_notes (taskNotes.kvStore); each entry it sets records the task
 //     (From), so the agent's tasks see what each other kept.
 //   - any other run gets the same one (frameworkConversationalTools), behind
 //     load_tool on the web turn.
 //   - a sub-agent called during a fire gets none, as it gets no notes: one
-//     agent's errand never writes another's ledger.
-// A task's own ledger from before 0.9.1328 moves into its agent's the first
-// time it is reached (notes.Absorb). The Ledger switch turns it off
+//     agent's errand never writes another's key-value store.
+// A task's own key-value store from before 0.9.1328 moves into its agent's the first
+// time it is reached (notes.Absorb). The Key-value store switch turns it off
 // (AgentRecord.DisableLedger).
 //
 // It was first called Tracked (the tool was track); the stored tables keep
-// that name. See docs/design/ledger.md.
+// that name. See docs/design/kv-store.md.
 
 package orchestrate
 
@@ -43,11 +43,11 @@ import (
 	"github.com/cmcoffee/gohort/core/ui"
 )
 
-// ledgerScope is one scope's entries: the store and namespace they live at,
+// kvScope is one scope's entries: the store and namespace they live at,
 // the zone of the person they are kept for, which an expiry is read and shown
 // in, and the scheduled task a run writing through it belongs to, which each
 // entry it sets records (From).
-type ledgerScope struct {
+type kvScope struct {
 	db   Database
 	ns   string
 	loc  *time.Location
@@ -55,16 +55,16 @@ type ledgerScope struct {
 }
 
 // zone is the scope's person's zone, or the server's when it has none.
-func (s ledgerScope) zone() *time.Location {
+func (s kvScope) zone() *time.Location {
 	if s.loc == nil {
 		return time.Local
 	}
 	return s.loc
 }
 
-// expiry reads an expiry said to the ledger, in the scope's zone, by the
+// expiry reads an expiry said to the key-value store, in the scope's zone, by the
 // reader every expiry shares.
-func (s ledgerScope) expiry(raw string, now time.Time) (time.Time, error) {
+func (s kvScope) expiry(raw string, now time.Time) (time.Time, error) {
 	at, err := notes.Expiry(raw, s.zone(), now)
 	switch {
 	case errors.Is(err, notes.ErrExpiryPast):
@@ -76,37 +76,37 @@ func (s ledgerScope) expiry(raw string, now time.Time) (time.Time, error) {
 }
 
 // shown is an expiry as the scope's person reads it.
-func (s ledgerScope) shown(at time.Time) string { return at.In(s.zone()).Format(notes.ExpiryLayout) }
+func (s kvScope) shown(at time.Time) string { return at.In(s.zone()).Format(notes.ExpiryLayout) }
 
-func (s ledgerScope) live() bool { return s.db != nil && strings.TrimSpace(s.ns) != "" }
+func (s kvScope) live() bool { return s.db != nil && strings.TrimSpace(s.ns) != "" }
 
 // store is the scope as the store's calls take it.
-func (s ledgerScope) store() notes.LedgerScope { return notes.LedgerScope{DB: s.db, NS: s.ns} }
+func (s kvScope) store() notes.KVScope { return notes.KVScope{DB: s.db, NS: s.ns} }
 
-// ledger is the ledger a scheduled task's runs use: its agent's own, the one
+// key-value store is the key-value store a scheduled task's runs use: its agent's own, the one
 // the agent's chats use and its other tasks share, so what one task replied
 // to is what the others find. Each entry a run sets says which task set it.
 //
-// A task kept a ledger of its own until 0.9.1328, beside its records at its
+// A task kept a key-value store of its own until 0.9.1328, beside its records at its
 // notes' namespace; two tasks of one agent answering on one account could
 // not see each other's, and the same comment got a reply from each. What a
-// task kept there moves into the agent's the first time its ledger is
-// reached (absorbLedger), stamped with the task.
-func (t taskNotes) ledger() ledgerScope {
-	s := ledgerScope{loc: ownerZone(t.owner), from: t.name}
+// task kept there moves into the agent's the first time its key-value store is
+// reached (absorbKV), stamped with the task.
+func (t taskNotes) kvStore() kvScope {
+	s := kvScope{loc: ownerZone(t.owner), from: t.name}
 	if t.agent == "" || strings.TrimSpace(t.owner) == "" || orchestrateBaseDB == nil {
 		return s
 	}
 	s.db, s.ns = UserDB(orchestrateBaseDB, t.owner), factsNamespace(t.agent)
-	t.absorbLedger(s)
+	t.absorbKV(s)
 	return s
 }
 
-// ledgerOff reports whether the task's agent has its ledger switched off
-// (AgentRecord.DisableLedger): its runs then get no ledger tool and no
-// ledger line, and its notes point nowhere at one. The ledger itself is
+// kvOff reports whether the task's agent has its key-value store switched off
+// (AgentRecord.DisableLedger): its runs then get no key-value store tool and no
+// key-value store line, and its notes point nowhere at one. The key-value store itself is
 // still what its View and the editor open.
-func (t taskNotes) ledgerOff() bool {
+func (t taskNotes) kvOff() bool {
 	a, ok := t.agentRecord()
 	return ok && a.DisableLedger
 }
@@ -120,47 +120,47 @@ func (t taskNotes) agentRecord() (AgentRecord, bool) {
 }
 
 // frame is what the run's notes block says around the notes: its limit, and
-// whether the run has a ledger and pinned memory to send things to. With no
+// whether the run has a key-value store and pinned memory to send things to. With no
 // agent to read, both are assumed, as a run gets them by default.
 func (t taskNotes) frame() notes.NotesFrame {
-	f := notes.NotesFrame{Limit: t.cap(), Ledger: true, Remember: true}
+	f := notes.NotesFrame{Limit: t.cap(), KVStore: true, Remember: true}
 	if a, ok := t.agentRecord(); ok {
-		f.Ledger, f.Remember = !a.DisableLedger, !a.DisableExplicit
+		f.KVStore, f.Remember = !a.DisableLedger, !a.DisableExplicit
 	}
 	return f
 }
 
-// ownLedger is where a task kept its ledger before its agent's took over:
+// ownKV is where a task kept its key-value store before its agent's took over:
 // beside its records, at its notes' namespace. Read only to move what is
 // there, and dropped with the task in case it never was.
-func (t taskNotes) ownLedger() notes.LedgerScope {
-	return notes.LedgerScope{DB: RootDB, NS: t.ns}
+func (t taskNotes) ownKV() notes.KVScope {
+	return notes.KVScope{DB: RootDB, NS: t.ns}
 }
 
-// ledgersAbsorbed are the task namespaces whose own ledgers this process has
-// already moved (or found empty), so a task's ledger is looked for once, not
+// kvStoresAbsorbed are the task namespaces whose own key-value stores this process has
+// already moved (or found empty), so a task's key-value store is looked for once, not
 // on every reach.
-var ledgersAbsorbed sync.Map
+var kvStoresAbsorbed sync.Map
 
-// absorbLedger moves what the task kept in a ledger of its own into into, its
+// absorbKV moves what the task kept in a key-value store of its own into into, its
 // agent's, once.
-func (t taskNotes) absorbLedger(into ledgerScope) {
+func (t taskNotes) absorbKV(into kvScope) {
 	if RootDB == nil || t.ns == "" {
 		return
 	}
-	if _, done := ledgersAbsorbed.LoadOrStore(t.ns, true); done {
+	if _, done := kvStoresAbsorbed.LoadOrStore(t.ns, true); done {
 		return
 	}
-	own := t.ownLedger()
+	own := t.ownKV()
 	if len(own.Lists()) == 0 {
 		return
 	}
 	n, err := into.store().Absorb(own, t.name, time.Now())
 	if err != nil {
-		Log("[ledger] task %q: moved %d entries into agent %s's ledger; %v", t.name, n, t.agent, err)
+		Log("[kv_store] task %q: moved %d entries into agent %s's key-value store; %v", t.name, n, t.agent, err)
 		return
 	}
-	Log("[ledger] task %q: moved %d entries into agent %s's ledger", t.name, n, t.agent)
+	Log("[kv_store] task %q: moved %d entries into agent %s's key-value store", t.name, n, t.agent)
 }
 
 // ownerZone is a person's zone, or nil (the server's) for no one.
@@ -171,35 +171,35 @@ func ownerZone(owner string) *time.Location {
 	return UserLocation(owner)
 }
 
-// agentLedger is the agent's own entries, in its memory store (the person's
+// agentKV is the agent's own entries, in its memory store (the person's
 // copy for an app run on someone else's behalf, as its memory is).
-func (t *chatTurn) agentLedger() ledgerScope {
-	return ledgerScope{db: t.memStore(), ns: factsNamespace(t.agent.ID), loc: ownerZone(t.user)}
+func (t *chatTurn) agentKV() kvScope {
+	return kvScope{db: t.memStore(), ns: factsNamespace(t.agent.ID), loc: ownerZone(t.user)}
 }
 
-// ledgerListPage is how many entries a list returns at a time.
-const ledgerListPage = 50
+// kvListPage is how many entries a list returns at a time.
+const kvListPage = 50
 
-// ledgerExpiresHelp says what an expiry may be.
-const ledgerExpiresHelp = notes.ExpiryHelp + "; omit to keep until removed. An expired entry reads as not there."
+// kvExpiresHelp says what an expiry may be.
+const kvExpiresHelp = notes.ExpiryHelp + "; omit to keep until removed. An expired entry reads as not there."
 
-// ledgerToolDef is the ledger tool bound to scope.
-func ledgerToolDef(scope ledgerScope) AgentToolDef {
+// kvToolDef is the kv_store tool bound to scope.
+func kvToolDef(scope kvScope) AgentToolDef {
 	whose := "your own, shared by your chats and scheduled tasks, kept until you or the owner remove them"
 	return AgentToolDef{
 		Tool: Tool{
-			Name:        "ledger",
-			Description: fmt.Sprintf("Exact entries by key in named lists, like ids handled or to skip. These are %s. Every entry is in a list, one per kind (replied, skip, muted), checked, sized and cleared on its own. A key is an id (\"post:490a7b72\"), a value a few words (\"replied 12-28\"). Entries never appear in your prompt, so check before acting on an item you may have handled. Notes say what each list means; facts about the user go to remember.\n\nactions: check (list, keys), set (list, entries or key + value, optional expires), remove (list, keys), list (with a list: its entries newest first, optional prefix, offset; without: your lists and their sizes). A list holds %d and there are at most %d lists; when one is full its oldest (the expired first) are dropped and the set says how many.", whose, notes.LedgerCap, notes.LedgerListCap),
+			Name:        "kv_store",
+			Description: fmt.Sprintf("Exact entries by key in named lists, like ids handled or to skip. These are %s. Every entry is in a list, one per kind (replied, skip, muted), checked, sized and cleared on its own. A key is an id (\"post:490a7b72\"), a value a few words (\"replied 12-28\"). Entries never appear in your prompt, so check before acting on an item you may have handled. Notes say what each list means; facts about the user go to remember.\n\nactions: check (list, keys), set (list, entries or key + value, optional expires), remove (list, keys), list (with a list: its entries newest first, optional prefix, offset; without: your lists and their sizes). A list holds %d and there are at most %d lists; when one is full its oldest (the expired first) are dropped and the set says how many.", whose, notes.KVCap, notes.KVListCap),
 			Parameters: map[string]ToolParam{
 				"action":  {Type: "string", Enum: []string{"check", "set", "remove", "list"}, Description: "What to do."},
 				"list":    {Type: "string", Description: "The list, a word or two in lowercase for the kind of entry (replied, skip_for_now). Required for check, set and remove."},
 				"keys":    {Type: "array", Items: &ToolParam{Type: "string"}, Description: "check / remove: the keys, as many as you need at once."},
 				"entries": {Type: "array", Items: &ToolParam{Type: "object", Properties: map[string]ToolParam{"key": {Type: "string", Description: "The id."}, "value": {Type: "string", Description: "A few words about it."}, "expires": {Type: "string", Description: "When this one stops counting, if not the same as the rest."}}, Required: []string{"key"}}, Description: "set: the entries to write. Setting a key again replaces it."},
 				"key":     {Type: "string", Description: "set: one key, instead of entries."},
-				"value":   {Type: "string", Description: fmt.Sprintf("set: its value, up to %d characters.", notes.LedgerValueCap)},
-				"expires": {Type: "string", Description: "set: when these stop counting: " + ledgerExpiresHelp},
+				"value":   {Type: "string", Description: fmt.Sprintf("set: its value, up to %d characters.", notes.KVValueCap)},
+				"expires": {Type: "string", Description: "set: when these stop counting: " + kvExpiresHelp},
 				"prefix":  {Type: "string", Description: "list: only keys that start with this (\"post:\")."},
-				"offset":  {Type: "integer", Description: fmt.Sprintf("list: skip this many, for the next %d.", ledgerListPage)},
+				"offset":  {Type: "integer", Description: fmt.Sprintf("list: skip this many, for the next %d.", kvListPage)},
 			},
 			Required: []string{"action"},
 			Caps:     []Capability{CapWrite},
@@ -208,10 +208,10 @@ func ledgerToolDef(scope ledgerScope) AgentToolDef {
 	}
 }
 
-// handle runs one ledger call.
-func (s ledgerScope) handle(ctx context.Context, args map[string]any) (string, error) {
+// handle runs one key-value store call.
+func (s kvScope) handle(ctx context.Context, args map[string]any) (string, error) {
 	if !s.live() {
-		return "", fmt.Errorf("the ledger has nowhere to keep entries on this run")
+		return "", fmt.Errorf("the key-value store has nowhere to keep entries on this run")
 	}
 	now := time.Now()
 	action := strings.ToLower(strings.TrimSpace(StringArg(args, "action")))
@@ -249,20 +249,20 @@ func (s ledgerScope) handle(ctx context.Context, args map[string]any) (string, e
 // listArg is the list a call names, or why it cannot be used. A call naming
 // none is told the lists there are, so it picks one rather than coining a
 // near-duplicate.
-func (s ledgerScope) listArg(named string) (string, error) {
-	list, err := notes.LedgerListName(named)
+func (s kvScope) listArg(named string) (string, error) {
+	list, err := notes.KVListName(named)
 	if err == nil {
 		return list, nil
 	}
 	if named == "" {
-		if _, said := ledgerListsSaid(s.store().Lists()); said != "" {
+		if _, said := kvListsSaid(s.store().Lists()); said != "" {
 			return "", fmt.Errorf("%v. The lists there are: %s", err, said)
 		}
 	}
 	return "", err
 }
 
-func (s ledgerScope) check(list string, keys []string, now time.Time) (string, error) {
+func (s kvScope) check(list string, keys []string, now time.Time) (string, error) {
 	if len(keys) == 0 {
 		return "", fmt.Errorf("check needs keys")
 	}
@@ -281,7 +281,7 @@ func (s ledgerScope) check(list string, keys []string, now time.Time) (string, e
 }
 
 // set writes entries, their expiry already read, to list.
-func (s ledgerScope) set(ctx context.Context, list string, entries []notes.LedgerEntry, now time.Time) (string, error) {
+func (s kvScope) set(ctx context.Context, list string, entries []notes.KVEntry, now time.Time) (string, error) {
 	if len(entries) == 0 {
 		return "", fmt.Errorf("set needs entries, or key and value")
 	}
@@ -291,8 +291,8 @@ func (s ledgerScope) set(ctx context.Context, list string, entries []notes.Ledge
 	}
 	had := len(s.store().Check(list, keys, now))
 	by, session := "", ""
-	if ledgerByPerson(ctx) {
-		by = notes.LedgerByPerson
+	if kvByPerson(ctx) {
+		by = notes.KVByPerson
 	} else if sess := ToolSessionFromContext(ctx); sess != nil {
 		session = sess.ChatSessionID
 	}
@@ -314,16 +314,16 @@ func (s ledgerScope) set(ctx context.Context, list string, entries []notes.Ledge
 }
 
 // overview is the scope's lists and their sizes.
-func (s ledgerScope) overview() string {
-	_, said := ledgerListsSaid(s.store().Lists())
+func (s kvScope) overview() string {
+	_, said := kvListsSaid(s.store().Lists())
 	if said == "" {
-		return "Nothing in the ledger yet."
+		return "Nothing in the key-value store yet."
 	}
 	return "Lists: " + said + ". List one by name for its entries."
 }
 
-func (s ledgerScope) list(list, prefix string, offset int, now time.Time) string {
-	page, total := s.store().List(notes.LedgerQuery{List: list, Prefix: prefix, Offset: offset, Limit: ledgerListPage}, now)
+func (s kvScope) list(list, prefix string, offset int, now time.Time) string {
+	page, total := s.store().List(notes.KVQuery{List: list, Prefix: prefix, Offset: offset, Limit: kvListPage}, now)
 	if total == 0 {
 		if prefix != "" {
 			return fmt.Sprintf("No keys in %s start with %q. %s", list, prefix, s.held(list))
@@ -345,20 +345,20 @@ func (s ledgerScope) list(list, prefix string, offset int, now time.Time) string
 }
 
 // held is how full a list is, for the end of a write.
-func (s ledgerScope) held(list string) string {
-	return fmt.Sprintf("It holds %s of %s.", notes.Thousands(s.store().CountList(list)), notes.Thousands(notes.LedgerCap))
+func (s kvScope) held(list string) string {
+	return fmt.Sprintf("It holds %s of %s.", notes.Thousands(s.store().CountList(list)), notes.Thousands(notes.KVCap))
 }
 
 // valueLine is an entry's value, when it was set, by the owner when it
 // was, and when it expires when it does.
-func (s ledgerScope) valueLine(e notes.LedgerEntry) string {
+func (s kvScope) valueLine(e notes.KVEntry) string {
 	v := e.Value
 	if v == "" {
 		v = "(no value)"
 	}
 	when := "set " + e.Set.In(s.zone()).Format("2006-01-02 15:04")
 	switch {
-	case e.By == notes.LedgerByPerson:
+	case e.By == notes.KVByPerson:
 		when = "set by the owner " + e.Set.In(s.zone()).Format("2006-01-02 15:04")
 	case e.From != "":
 		when += " by " + e.From
@@ -371,17 +371,17 @@ func (s ledgerScope) valueLine(e notes.LedgerEntry) string {
 
 // entriesArg reads set's entries: the entries array, and a lone key and
 // value beside it, each with its expiry (its own, or the call's).
-func (s ledgerScope) entriesArg(args map[string]any, now time.Time) ([]notes.LedgerEntry, error) {
+func (s kvScope) entriesArg(args map[string]any, now time.Time) ([]notes.KVEntry, error) {
 	all, err := s.expiry(StringArg(args, "expires"), now)
 	if err != nil {
 		return nil, err
 	}
-	var out []notes.LedgerEntry
+	var out []notes.KVEntry
 	if list, ok := args["entries"].([]any); ok {
 		for _, item := range list {
 			switch v := item.(type) {
 			case map[string]any:
-				e := notes.LedgerEntry{Key: fmt.Sprint(orEmpty(v["key"])), Value: fmt.Sprint(orEmpty(v["value"])), Expires: all}
+				e := notes.KVEntry{Key: fmt.Sprint(orEmpty(v["key"])), Value: fmt.Sprint(orEmpty(v["value"])), Expires: all}
 				if own := strings.TrimSpace(fmt.Sprint(orEmpty(v["expires"]))); own != "" {
 					if e.Expires, err = s.expiry(own, now); err != nil {
 						return nil, fmt.Errorf("%s: %v", e.Key, err)
@@ -389,12 +389,12 @@ func (s ledgerScope) entriesArg(args map[string]any, now time.Time) ([]notes.Led
 				}
 				out = append(out, e)
 			case string:
-				out = append(out, notes.LedgerEntry{Key: v, Expires: all})
+				out = append(out, notes.KVEntry{Key: v, Expires: all})
 			}
 		}
 	}
 	if k := StringArg(args, "key"); strings.TrimSpace(k) != "" {
-		out = append(out, notes.LedgerEntry{Key: k, Value: StringArg(args, "value"), Expires: all})
+		out = append(out, notes.KVEntry{Key: k, Value: StringArg(args, "value"), Expires: all})
 	}
 	return out, nil
 }
@@ -406,29 +406,29 @@ func orEmpty(v any) any {
 	return v
 }
 
-// ledgerByPersonKey marks a write the owner made by hand.
-type ledgerByPersonKey struct{}
+// kvByPersonKey marks a write the owner made by hand.
+type kvByPersonKey struct{}
 
-func ledgerByPerson(ctx context.Context) bool {
-	by, _ := ctx.Value(ledgerByPersonKey{}).(bool)
+func kvByPerson(ctx context.Context) bool {
+	by, _ := ctx.Value(kvByPersonKey{}).(bool)
 	return by
 }
 
-// ledgerToolForTurn is the agent's own ledger for a run that is not a fire,
+// kvToolForTurn is the agent's own key-value store for a run that is not a fire,
 // refused in a clean room as every carry-over is. A fire's comes with its
 // task's notes instead, and a sub-agent inside one gets none.
-func (t *chatTurn) ledgerToolForTurn() []AgentToolDef {
+func (t *chatTurn) kvToolForTurn() []AgentToolDef {
 	if agentNotesSuppressed(t.ctx) || t.agent.DisableLedger {
 		return nil
 	}
-	td := ledgerToolDef(t.agentLedger())
-	td.Handler = t.cleanRoomRefuses("not saved", "ledger entries carry over to later conversations", td.Handler)
+	td := kvToolDef(t.agentKV())
+	td.Handler = t.cleanRoomRefuses("not saved", "key-value store entries carry over to later conversations", td.Handler)
 	return []AgentToolDef{td}
 }
 
-// ledgerListsSaid is a scope's lists as a reader is told them, "replied
+// kvListsSaid is a scope's lists as a reader is told them, "replied
 // 1,300, skip 12", and how many entries they hold in all.
-func ledgerListsSaid(lists []notes.LedgerList) (int, string) {
+func kvListsSaid(lists []notes.KVList) (int, string) {
 	total := 0
 	parts := make([]string, 0, len(lists))
 	for _, l := range lists {
@@ -438,33 +438,33 @@ func ledgerListsSaid(lists []notes.LedgerList) (int, string) {
 	return total, strings.Join(parts, ", ")
 }
 
-// ledgerSummary is one line on what a scope holds, for whose ("its runs
+// kvSummary is one line on what a scope holds, for whose ("its runs
 // have", "it has"): how many, in which lists.
-func ledgerSummary(lists []notes.LedgerList, whose string) string {
+func kvSummary(lists []notes.KVList, whose string) string {
 	if len(lists) == 0 {
 		return ""
 	}
-	total, said := ledgerListsSaid(lists)
-	return fmt.Sprintf("%s entries %s kept in the ledger, looked up by key: %s.", notes.Thousands(total), whose, said)
+	total, said := kvListsSaid(lists)
+	return fmt.Sprintf("%s entries %s kept in the key-value store, looked up by key: %s.", notes.Thousands(total), whose, said)
 }
 
-// introspectLedger is introspect's line on the entries this run's ledger
+// introspectKV is introspect's line on the entries this run's key-value store
 // reaches: the agent's own, which a fire reaches through its task (so what
 // the task kept on its own has moved in). Counts and list names only; the
-// entries are the ledger tool's to read.
-func (t *chatTurn) introspectLedger() string {
+// entries are the kv_store tool's to read.
+func (t *chatTurn) introspectKV() string {
 	if t.agent.DisableLedger {
-		return "- Ledger: off for this agent\n"
+		return "- Key-value store: off for this agent\n"
 	}
-	scope, label := t.agentLedger(), "Ledger (your own exact entries by key, in lists, via ledger; shared by your chats and scheduled tasks)"
+	scope, label := t.agentKV(), "Key-value store (your own exact entries by key, in lists, via kv_store; shared by your chats and scheduled tasks)"
 	if tn := taskNotesFromContext(t.ctx); tn.live() && tn.agent == t.agent.ID {
-		scope = tn.ledger()
+		scope = tn.kvStore()
 	}
 	lists := scope.store().Lists()
 	if len(lists) == 0 {
 		return "- " + label + ": nothing yet\n"
 	}
-	total, said := ledgerListsSaid(lists)
+	total, said := kvListsSaid(lists)
 	noun := "lists"
 	if len(lists) == 1 {
 		noun = "list"
@@ -483,51 +483,51 @@ func (t *chatTurn) introspectLedger() string {
 // page draws any of it by hand. Writes go through the same calls the tool
 // makes, marked as the owner's.
 
-// ledgerAt is one request's scope, what to call it, and the base URL of its
+// kvAt is one request's scope, what to call it, and the base URL of its
 // routes, with any query it needs (a task's kind and id).
-type ledgerAt struct {
-	scope ledgerScope
+type kvAt struct {
+	scope kvScope
 	title string
 	base  string
 }
 
-// ledgerResolver resolves a request to the scope it names, or an error (a
+// kvResolver resolves a request to the scope it names, or an error (a
 // 404 for a scope that is not the caller's).
-type ledgerResolver func(c *jsonapi.Call) (ledgerAt, error)
+type kvResolver func(c *jsonapi.Call) (kvAt, error)
 
-// taskLedgerAt is the ledger the caller's task, by ?kind= and ?id=, uses: its
+// taskKVAt is the key-value store the caller's task, by ?kind= and ?id=, uses: its
 // agent's, the same one the agent's Memory pane opens.
-func taskLedgerAt(c *jsonapi.Call) (ledgerAt, error) {
+func taskKVAt(c *jsonapi.Call) (kvAt, error) {
 	q := c.R.URL.Query()
 	tn, found := taskNotesFor(c.User, q.Get("kind"), q.Get("id"))
 	if !found {
-		return ledgerAt{}, errNotFound
+		return kvAt{}, errNotFound
 	}
 	v := url.Values{"kind": {q.Get("kind")}, "id": {q.Get("id")}}
 	title := "this task's agent"
 	if a, ok := loadAgent(UserDB(orchestrateBaseDB, c.User), tn.agent); ok && strings.TrimSpace(a.Name) != "" {
 		title = a.Name
 	}
-	return ledgerAt{scope: tn.ledger(), title: title, base: "api/console/ledger?" + v.Encode()}, nil
+	return kvAt{scope: tn.kvStore(), title: title, base: "api/console/kv-store?" + v.Encode()}, nil
 }
 
-// agentLedgerAt is the caller's own ledger of the agent the path names,
+// agentKVAt is the caller's own key-value store of the agent the path names,
 // resolved and authorized as its memory is (memoryOf).
-func (T *OrchestrateApp) agentLedgerAt(c *jsonapi.Call) (ledgerAt, error) {
+func (T *OrchestrateApp) agentKVAt(c *jsonapi.Call) (kvAt, error) {
 	m, err := T.memoryOf(c, ownAgent)
 	if err != nil {
-		return ledgerAt{}, err
+		return kvAt{}, err
 	}
-	return ledgerAt{
-		scope: ledgerScope{db: m.udb, ns: factsNamespace(m.agentID), loc: ownerZone(c.User)},
+	return kvAt{
+		scope: kvScope{db: m.udb, ns: factsNamespace(m.agentID), loc: ownerZone(c.User)},
 		title: m.agent.Name,
-		base:  "api/agents/" + url.PathEscape(m.agentID) + "/ledger",
+		base:  "api/agents/" + url.PathEscape(m.agentID) + "/kv-store",
 	}, nil
 }
 
-// ledgerPath is base with a sub-path and a query added: base may carry a
+// kvPath is base with a sub-path and a query added: base may carry a
 // query already.
-func ledgerPath(base, sub, query string) string {
+func kvPath(base, sub, query string) string {
 	path, q, _ := strings.Cut(base, "?")
 	out := path + sub
 	switch {
@@ -541,8 +541,8 @@ func ledgerPath(base, sub, query string) string {
 	return out
 }
 
-// ledgerRow is one entry as the list shows it.
-type ledgerRow struct {
+// kvRow is one entry as the list shows it.
+type kvRow struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
 	When  string `json:"when"`
@@ -550,28 +550,28 @@ type ledgerRow struct {
 	Until string `json:"until"`
 }
 
-// registerLedgerRoutes mounts the editor's routes for both scopes.
-func (T *OrchestrateApp) registerLedgerRoutes() {
-	T.ledgerRoutes("/api/console/ledger", taskLedgerAt)
-	T.ledgerRoutes("/api/agents/{id}/ledger", T.agentLedgerAt)
+// registerKVRoutes mounts the editor's routes for both scopes.
+func (T *OrchestrateApp) registerKVRoutes() {
+	T.kvRoutes("/api/console/kv-store", taskKVAt)
+	T.kvRoutes("/api/agents/{id}/kv-store", T.agentKVAt)
 }
 
-// ledgerRoutes serves one scope's editor at prefix: one list's entries
+// kvRoutes serves one scope's editor at prefix: one list's entries
 // (?list=), the lists, one entry (read, write, delete), clear, and the panel
 // that holds them.
-func (T *OrchestrateApp) ledgerRoutes(prefix string, at ledgerResolver) {
+func (T *OrchestrateApp) kvRoutes(prefix string, at kvResolver) {
 	T.HandleFunc(prefix, jsonapi.Get(T.DB, func(c *jsonapi.Call) (any, error) {
 		a, err := at(c)
 		if err != nil {
 			return nil, err
 		}
 		now := time.Now()
-		page, _ := a.scope.store().List(notes.LedgerQuery{List: c.R.URL.Query().Get("list")}, now)
-		rows := make([]ledgerRow, 0, len(page))
+		page, _ := a.scope.store().List(notes.KVQuery{List: c.R.URL.Query().Get("list")}, now)
+		rows := make([]kvRow, 0, len(page))
 		for _, e := range page {
 			by := "the agent"
 			switch {
-			case e.By == notes.LedgerByPerson:
+			case e.By == notes.KVByPerson:
 				by = "you"
 			case e.From != "":
 				by = "the agent, in " + e.From
@@ -580,7 +580,7 @@ func (T *OrchestrateApp) ledgerRoutes(prefix string, at ledgerResolver) {
 			if !e.Expires.IsZero() {
 				until = a.scope.shown(e.Expires)
 			}
-			rows = append(rows, ledgerRow{Key: e.Key, Value: e.Value, When: textutil.Ago(now.Sub(e.Set)), By: by, Until: until})
+			rows = append(rows, kvRow{Key: e.Key, Value: e.Value, When: textutil.Ago(now.Sub(e.Set)), By: by, Until: until})
 		}
 		return rows, nil
 	}))
@@ -593,7 +593,7 @@ func (T *OrchestrateApp) ledgerRoutes(prefix string, at ledgerResolver) {
 		lists := a.scope.store().Lists()
 		opts := make([]ui.SelectOption, 0, len(lists))
 		for _, l := range lists {
-			opts = append(opts, ui.SelectOption{Value: l.Name, Label: fmt.Sprintf("%s (%s of %s)", l.Name, notes.Thousands(l.Count), notes.Thousands(notes.LedgerCap))})
+			opts = append(opts, ui.SelectOption{Value: l.Name, Label: fmt.Sprintf("%s (%s of %s)", l.Name, notes.Thousands(l.Count), notes.Thousands(notes.KVCap))})
 		}
 		return opts, nil
 	}))
@@ -641,8 +641,8 @@ func (T *OrchestrateApp) ledgerRoutes(prefix string, at ledgerResolver) {
 			if err != nil {
 				return nil, jsonapi.BadRequest(err.Error())
 			}
-			ctx := context.WithValue(c.R.Context(), ledgerByPersonKey{}, true)
-			msg, err := a.scope.set(ctx, list, []notes.LedgerEntry{{Key: key, Value: body.Value, Expires: exp}}, now)
+			ctx := context.WithValue(c.R.Context(), kvByPersonKey{}, true)
+			msg, err := a.scope.set(ctx, list, []notes.KVEntry{{Key: key, Value: body.Value, Expires: exp}}, now)
 			if err != nil {
 				return nil, jsonapi.BadRequest(err.Error())
 			}
@@ -676,18 +676,18 @@ func (T *OrchestrateApp) ledgerRoutes(prefix string, at ledgerResolver) {
 		if err != nil {
 			return nil, err
 		}
-		return ledgerPanel(a), nil
+		return kvPanel(a), nil
 	}))
 }
 
-// ledgerPanel is the editor for a: the dialog's title and its component.
-func ledgerPanel(a ledgerAt) map[string]any {
-	lists := ledgerPath(a.base, "/lists", "")
+// kvPanel is the editor for a: the dialog's title and its component.
+func kvPanel(a kvAt) map[string]any {
+	lists := kvPath(a.base, "/lists", "")
 	// {list} is the picker's choice, filled in when it is made; {key} the
 	// entry's, filled per row.
-	entries := ledgerPath(a.base, "", "list={list}")
-	entry := ledgerPath(a.base, "/entry", "list={list}&key={key}")
-	whose := "What this agent has kept in the ledger, in lists, looked up by key: shared by its chats and scheduled tasks, kept until removed."
+	entries := kvPath(a.base, "", "list={list}")
+	entry := kvPath(a.base, "/entry", "list={list}&key={key}")
+	whose := "What this agent has kept in the key-value store, in lists, looked up by key: shared by its chats and scheduled tasks, kept until removed."
 	expires := ui.FormField{Field: "expires", Label: "Expires", Placeholder: "When it stops counting: a span or a date; empty for never"}
 	key := ui.FormField{Field: "key", Label: "Key", Placeholder: "The id the agent checks for"}
 	value := ui.FormField{Field: "value", Label: "Value", Placeholder: "A few words about it"}
@@ -695,7 +695,7 @@ func ledgerPanel(a ledgerAt) map[string]any {
 		Label:    "New list",
 		Subtitle: "A list holds one kind of entry. It starts with its first entry.",
 		Body: ui.FormPanel{
-			PostURL:     ledgerPath(a.base, "/entry", ""),
+			PostURL:     kvPath(a.base, "/entry", ""),
 			SubmitLabel: "Create",
 			Fields: []ui.FormField{
 				{Field: "list", Label: "List", Placeholder: "A word or two in lowercase for the kind of entry"},
@@ -710,7 +710,7 @@ func ledgerPanel(a ledgerAt) map[string]any {
 		Variant: "primary",
 		Align:   "left",
 		Body: ui.FormPanel{
-			PostURL:     ledgerPath(a.base, "/entry", "list={list}"),
+			PostURL:     kvPath(a.base, "/entry", "list={list}"),
 			SubmitLabel: "Add",
 			Fields:      []ui.FormField{key, value, expires},
 			Invalidate:  []string{entries, lists},
@@ -751,8 +751,8 @@ func ledgerPanel(a ledgerAt) map[string]any {
 		EmptyText: "Nothing in this list.",
 	}
 	return map[string]any{
-		"title":    "Ledger: " + a.title,
-		"subtitle": fmt.Sprintf("%s Each list holds up to %s, and there are at most %d; when one is full its oldest go first.", whose, notes.Thousands(notes.LedgerCap), notes.LedgerListCap),
+		"title":    "Key-Value Store: " + a.title,
+		"subtitle": fmt.Sprintf("%s Each list holds up to %s, and there are at most %d; when one is full its oldest go first.", whose, notes.Thousands(notes.KVCap), notes.KVListCap),
 		"width":    "760px",
 		"panel": ui.SelectView{
 			Label:         "List",
@@ -760,13 +760,24 @@ func ledgerPanel(a ledgerAt) map[string]any {
 			Param:         "list",
 			Actions: []ui.Component{
 				newList,
-				ui.Button{Label: "Clear list", URL: ledgerPath(a.base, "/clear", "list={list}"), Confirm: "Clear every entry in this list? Runs that check for them find nothing.", Variant: "danger", Invalidate: []string{lists}},
+				ui.Button{Label: "Clear list", URL: kvPath(a.base, "/clear", "list={list}"), Confirm: "Clear every entry in this list? Runs that check for them find nothing.", Variant: "danger", Invalidate: []string{lists}},
 			},
 			Body: ui.Stack{Children: []ui.Component{newEntry, table}},
 			Empty: ui.Stack{Children: []ui.Component{
-				ui.EmptyState{Title: "Nothing in the ledger yet", Hint: "Entries go in lists, one per kind: items handled, ids to skip. Start one here, or let the agent start them."},
+				ui.EmptyState{Title: "Nothing in the key-value store yet", Hint: "Entries go in lists, one per kind: items handled, ids to skip. Start one here, or let the agent start them."},
 				newList,
 			}},
 		},
 	}
+}
+
+// kvStoreSwitchArg is the key-value store switch an agent tool was given:
+// disable_kv_store, or disable_ledger, its name before 0.9.1396, which an
+// agent or Builder that learned the old name still sends.
+func kvStoreSwitchArg(args map[string]any) (bool, bool) {
+	if v, ok := args["disable_kv_store"].(bool); ok {
+		return v, true
+	}
+	v, ok := args["disable_ledger"].(bool)
+	return v, ok
 }

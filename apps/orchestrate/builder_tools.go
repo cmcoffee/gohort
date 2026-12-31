@@ -1492,10 +1492,10 @@ var onDemandTools = map[string]bool{
 	// recall_hints.go emits name the tool, and a direct call resolves through
 	// lazyToolFallback without a load.
 	"link_entities": true, "recall_about": true, "forget_graph": true,
-	// The agent's own ledger (ledger.go): one some agents keep on every run
-	// and most never use. A fire's own ledger is mounted directly beside its
+	// The agent's own key-value store (kv_store.go): one some agents keep on
+	// every run and most never use. A fire's own is mounted directly beside its
 	// notes and is not deferred: the task that keeps one uses it every run.
-	"ledger": true,
+	"kv_store": true,
 }
 
 const onDemandToolIndexHeader = "\n\n## More tools (load before use)\n" +

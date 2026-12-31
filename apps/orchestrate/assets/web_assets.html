@@ -4062,39 +4062,39 @@
         notesSection.appendChild(notesSizes);
         m.body.appendChild(notesSection);
 
-        // --- Ledger section (the ledger tool's lists) ---
+        // --- Key-Value Store section (the kv_store tool's lists) ---
         // What this agent keeps for itself by key, never in its prompt, so this
         // is the one place to see it. The editor is declared server-side
-        // (ledger.go); this says what lists it has and opens it.
-        var ledgerURL = 'api/agents/' + encodeURIComponent(id) + '/ledger';
-        var ledgerSection = document.createElement('div');
-        ledgerSection.style.marginTop = '1.2rem';
-        ledgerSection.style.paddingTop = '0.8rem';
-        ledgerSection.style.borderTop = '1px solid var(--border)';
-        var ledgerTitle = document.createElement('div');
-        ledgerTitle.style.fontWeight = '600';
-        ledgerTitle.style.color = 'var(--text)';
-        ledgerTitle.textContent = 'Ledger';
-        ledgerSection.appendChild(ledgerTitle);
-        var ledgerHelp = document.createElement('div');
-        ledgerHelp.style.cssText = 'color:var(--text-mute);font-size:0.8rem;margin:0.3rem 0 0.5rem';
-        ledgerHelp.textContent = 'Exact entries this agent keeps for itself in lists, looked up by key.';
-        ledgerSection.appendChild(ledgerHelp);
-        var ledgerOpen = document.createElement('button');
-        ledgerOpen.type = 'button';
-        ledgerOpen.className = 'ui-row-btn';
-        ledgerOpen.textContent = 'Open ledger';
-        ledgerOpen.addEventListener('click', function() {
-          if (window.orchOpenLedgerPanel) window.orchOpenLedgerPanel(ledgerURL + '/panel');
+        // (kv_store.go); this says what lists it has and opens it.
+        var kvURL = 'api/agents/' + encodeURIComponent(id) + '/kv-store';
+        var kvSection = document.createElement('div');
+        kvSection.style.marginTop = '1.2rem';
+        kvSection.style.paddingTop = '0.8rem';
+        kvSection.style.borderTop = '1px solid var(--border)';
+        var kvTitle = document.createElement('div');
+        kvTitle.style.fontWeight = '600';
+        kvTitle.style.color = 'var(--text)';
+        kvTitle.textContent = 'Key-Value Store';
+        kvSection.appendChild(kvTitle);
+        var kvHelp = document.createElement('div');
+        kvHelp.style.cssText = 'color:var(--text-mute);font-size:0.8rem;margin:0.3rem 0 0.5rem';
+        kvHelp.textContent = 'Exact entries this agent keeps for itself in lists, looked up by key.';
+        kvSection.appendChild(kvHelp);
+        var kvOpen = document.createElement('button');
+        kvOpen.type = 'button';
+        kvOpen.className = 'ui-row-btn';
+        kvOpen.textContent = 'Open key-value store';
+        kvOpen.addEventListener('click', function() {
+          if (window.orchOpenKVPanel) window.orchOpenKVPanel(kvURL + '/panel');
         });
-        ledgerSection.appendChild(ledgerOpen);
-        m.body.appendChild(ledgerSection);
-        fetch(ledgerURL + '/lists', {credentials: 'same-origin'}).then(function(r) { return r.ok ? r.json() : null; })
+        kvSection.appendChild(kvOpen);
+        m.body.appendChild(kvSection);
+        fetch(kvURL + '/lists', {credentials: 'same-origin'}).then(function(r) { return r.ok ? r.json() : null; })
           .then(function(opts) {
             if (!opts) return;
-            ledgerHelp.textContent = opts.length
+            kvHelp.textContent = opts.length
               ? 'Lists this agent keeps for itself, looked up by key: ' + opts.map(function(o) { return o.label || o.value; }).join(', ') + '.'
-              : 'Nothing in the ledger yet. This agent keeps exact entries here in lists: items handled, ids to skip.';
+              : 'Nothing in the key-value store yet. This agent keeps exact entries here in lists: items handled, ids to skip.';
           }).catch(function() {});
 
         var notesCap = 0;
@@ -7656,9 +7656,9 @@
       // trouble and what its last runs said. The window is the server's
       // (api/console/scheduler/fix-panel, scheduler_fix.go), opened in the
       // shared dialog.
-      // openLedgerPanel opens the Ledger editor the server declares at url
-      // (ledger.go), for a task or an agent, in the shared dialog.
-      function openLedgerPanel(url) {
+      // openKVPanel opens the Key-Value Store editor the server declares at url
+      // (kv_store.go), for a task or an agent, in the shared dialog.
+      function openKVPanel(url) {
         fetch(url, {credentials: 'same-origin'})
           .then(function(r) {
             if (!r.ok) return r.text().then(function(t) { throw new Error(t || ('HTTP ' + r.status)); });
@@ -7667,9 +7667,9 @@
           .then(function(d) {
             window.uiOpenComponentDialog({title: d.title, subtitle: d.subtitle, width: d.width, component: d.panel});
           })
-          .catch(function(e) { window.uiAlert('Could not open the ledger: ' + ((e && e.message) || e)); });
+          .catch(function(e) { window.uiAlert('Could not open the key-value store: ' + ((e && e.message) || e)); });
       }
-      window.orchOpenLedgerPanel = openLedgerPanel;
+      window.orchOpenKVPanel = openKVPanel;
 
       function openSchedFix(kind, id, row) {
         fetch('api/console/scheduler/fix-panel?kind=' + encodeURIComponent(kind) + '&id=' + encodeURIComponent(id), {credentials: 'same-origin'})
@@ -7805,20 +7805,20 @@
               });
               notesSec.appendChild(edit);
             }
-            // Its agent's ledger, which its runs use, beside its notes: what
-            // it holds, and the editor (ledger.go declares it; this only
+            // Its agent's key-value store, which its runs use, beside its notes: what
+            // it holds, and the editor (kv_store.go declares it; this only
             // opens it).
-            if (d.ledger) {
-              var ledgerSec = section('Ledger');
-              line(ledgerSec, 'orch-view-help', d.ledger.summary
-                || 'Nothing in the ledger yet. Its runs keep exact entries in its agent\'s ledger, in lists, shared with its other tasks: items handled, ids to skip.');
-              var openLedger = document.createElement('button');
-              openLedger.type = 'button';
-              openLedger.className = 'ui-row-btn';
-              openLedger.textContent = 'Open ledger';
-              openLedger.title = 'Read, correct, add to or clear what its agent has kept';
-              openLedger.addEventListener('click', function() { openLedgerPanel(d.ledger.panel); });
-              ledgerSec.appendChild(openLedger);
+            if (d.kv_store) {
+              var kvSec = section('Key-Value Store');
+              line(kvSec, 'orch-view-help', d.kv_store.summary
+                || 'Nothing in the key-value store yet. Its runs keep exact entries in its agent\'s key-value store, in lists, shared with its other tasks: items handled, ids to skip.');
+              var openKV = document.createElement('button');
+              openKV.type = 'button';
+              openKV.className = 'ui-row-btn';
+              openKV.textContent = 'Open key-value store';
+              openKV.title = 'Read, correct, add to or clear what its agent has kept';
+              openKV.addEventListener('click', function() { openKVPanel(d.kv_store.panel); });
+              kvSec.appendChild(openKV);
             }
           })
           .catch(function(e) {

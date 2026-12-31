@@ -200,9 +200,12 @@ func TestTheLeadReviewIsCountedAsAModelCall(t *testing.T) {
 	if !strings.Contains(line, "in 3 LLM call(s)") {
 		t.Errorf("the review is not counted as a model call: %q", line)
 	}
-	at := strings.Index(line, "+ ")
-	own, err := time.ParseDuration(strings.Fields(line[at+2:])[0])
-	if at < 0 || err != nil || own >= 300*time.Millisecond {
+	// The review's 300ms is on the model side of the line. Read from there:
+	// gohort's own share is what is left, which a loaded machine stretches
+	// past any fixed bound (356ms once, under a full test run).
+	at := strings.Index(line, "= ")
+	model, err := time.ParseDuration(strings.Fields(line[at+2:])[0])
+	if at < 0 || err != nil || model < 300*time.Millisecond {
 		t.Errorf("the review's time is on gohort: %q", line)
 	}
 }

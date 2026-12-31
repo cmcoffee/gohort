@@ -1,15 +1,16 @@
-# Ledger: exact entries an agent keeps for itself, in lists
+# Key-Value Store: exact entries an agent keeps for itself, in lists
 
-First built as Tracked (0.9.1319, the tool `track`); renamed in 0.9.1324,
-when it gained lists. Its stored tables keep the old name.
+First built as Tracked (0.9.1319, the tool `track`); renamed the Ledger in
+0.9.1324, when it gained lists, and the Key-Value Store (the tool `kv_store`)
+in 0.9.1396. Its stored tables keep the first name.
 
 ## The problem
 
 A scheduled agent kept the posts it had already answered in its task notes,
 so it would not answer one twice. Notes are read whole on every run and capped
 at 1,500 characters, so the list grew past the cap: in 13 of its last 20 runs
-the notes write was refused. A list of handled ids is not running state. It is
-a ledger, and a ledger wants a key.
+the notes write was refused. A list of handled ids is not running state. It
+wants to be looked up by key.
 
 ## The three layers
 
@@ -17,45 +18,46 @@ a ledger, and a ledger wants a key.
 |---|---|---|---|
 | Notes | whole, every run | yes | 1,500 characters |
 | Memory and knowledge | searched by meaning | the hits | large |
-| Ledger | exact lookup by key, in a named list | one line naming the lists | 20 lists of 2,000 |
+| Key-value store | exact lookup by key, in a named list | one line naming the lists | 20 lists of 2,000 |
 
 Notes keep the playbook: what each list means, when to check, when to set.
-The ledger keeps the entries. The framework never writes an entry: how the
+The key-value store keeps the entries. The framework never writes an entry: how the
 last run went, the failures that keep coming back and the actions already
 taken come from the run record as before. An entry is only what the agent, or
 the owner, decided to keep.
 
 ## Scope
 
-One ledger per agent: `agent:<id>` in its memory store (the person's copy for
+One key-value store per agent: `agent:<id>` in its memory store (the person's copy for
 an app run on someone else's behalf). Every run of the agent uses it, so the
 agent never chooses between two:
 
-- A scheduled run that carries its task's notes gets the `ledger` tool beside
-  its `update_notes`, bound to its agent's ledger. Two tasks of one agent see
+- A scheduled run that carries its task's notes gets the `kv_store` tool beside
+  its `update_notes`, bound to its agent's key-value store. Two tasks of one agent see
   what each other kept: two tasks answering on one account cannot both reply
   to the same comment. Each entry a run sets records its task (`From`); it is
   not part of the key, so an entry one task set counts for the others.
-- Any other run gets the same ledger, the tool waiting behind `load_tool` on
+- Any other run gets the same key-value store, the tool waiting behind `load_tool` on
   the web turn.
 - A sub-agent called during a fire gets none, as it gets no notes, so one
-  agent's errand never writes another's ledger.
+  agent's errand never writes another's key-value store.
 
-An agent's Ledger switch (Agent edit, Memory; `disable_ledger`, 0.9.1330)
-turns it off: no `ledger` tool in its chats or on its tasks, no ledger line
+An agent's Key-Value Store switch (Agent edit, Memory; `disable_kv_store`,
+added in 0.9.1330 as `disable_ledger`)
+turns it off: no `kv_store` tool in its chats or on its tasks, no key-value store line
 under a task's notes, and no notes refusal pointing at it. The entries are
-kept, Open ledger still shows them, and switching it back on brings them back.
+kept, Open key-value store still shows them, and switching it back on brings them back.
 
 Deleting a task leaves its entries with the agent, where its other tasks
 still read them. A task that needs entries of its own uses a list of its own.
 
-Until 0.9.1328 each task kept a ledger of its own, at its notes' namespace
+Until 0.9.1328 each task kept a key-value store of its own, at its notes' namespace
 (`task:<surface>:<owner>:<id>`) in the store beside the task records, deleted
 with the task. Two Moltbook tasks of one agent each answered callouts and
-could not see each other's replies. The first time a task's ledger is reached
+could not see each other's replies. The first time a task's key-value store is reached
 under 0.9.1328 (its next run, its View, `schedule get`), what it kept moves
 into its agent's, list by list, keeping when each entry was set and stamped
-with the task; a key the agent's ledger set later stays. The task's own lists
+with the task; a key the agent's key-value store set later stays. The task's own lists
 are then emptied. A list the agent has no room for (20 lists already) stays
 where it was and the move logs it.
 
@@ -64,7 +66,7 @@ where it was and the move logs it.
 Every entry is in a named list, one per kind of entry: `replied`, `skip`,
 `muted`. There is no unnamed list: naming one is choosing what kind of entry
 it is, and an unnamed bucket fills with everything, which is how notes came to
-hold a ledger. A call that reads or writes without a list is refused, and the
+hold a key-value store. A call that reads or writes without a list is refused, and the
 refusal names the lists there are, so the agent picks one rather than coining
 a near-duplicate.
 
@@ -77,7 +79,7 @@ scope's first table, so nothing was moved.
 
 ## The tool
 
-`ledger`, with four actions:
+`kv_store`, with four actions:
 
 - `check`: a list and one key or many, each answered with its value or "not
   in it".
@@ -98,7 +100,7 @@ shown in the person's zone. The reader is the one `remember` uses for a
 pinned note (`notes.Expiry`, 0.9.1325), so a date ends at the same moment in
 both. After it the entry reads as not there, and it
 is removed when next met (a check, a listing, or a full list making room) or
-by the nightly memory pass, which sweeps every ledger (0.9.1326): an agent's
+by the nightly memory pass, which sweeps every key-value store (0.9.1326): an agent's
 in its person's store, a task's beside the task records. Until one of those,
 it is still counted in the prompt's line and the editor. One
 set without `expires` keeps no expiry, so setting a key again without one
@@ -125,17 +127,17 @@ did, so there is no migration.
 ## The prompt
 
 A scheduled run carries one line under its notes: how many entries its
-agent's ledger holds in which lists, and that they are looked up, not read.
+agent's key-value store holds in which lists, and that they are looked up, not read.
 The list names ride the prompt so a run reuses a list rather than starting
 another. An ordinary run of the agent adds no line: its notes are retired,
 and a count that changed with every write would rewrite the cached part of
-its prompt each time. `introspect` reports the lists the ledger holds, by
+its prompt each time. `introspect` reports the lists the key-value store holds, by
 name and size.
 
 ## The owner's side
 
-"Open ledger", beside the notes on a scheduled task's View and in an agent's
-Memory pane, opens one dialog on the agent's ledger (a task's opens its
+"Open key-value store", beside the notes on a scheduled task's View and in an agent's
+Memory pane, opens one dialog on the agent's key-value store (a task's opens its
 agent's): a list picker (`ui.SelectView`) with New list
 and Clear list beside it, and under it the chosen list's entries: key, value,
 when set, expiry and by whom (you, or the agent and in which task),
@@ -147,16 +149,16 @@ its first entry, and the picker moves to it.
 
 A write to a task's notes refused over the limit, whose largest section (or
 the section being written) is a list of items by id, says that list belongs in
-the ledger, in a list named for what it holds. Such a section write is refused
+the key-value store, in a list named for what it holds. Such a section write is refused
 rather than condensing the rest of the notes around it.
 
-A section named for a list the agent's ledger already keeps is refused at
+A section named for a list the agent's key-value store already keeps is refused at
 any size (0.9.1329): `ENGAGED` beside the list `engaged`, the names matched
 apart from case, with a space or `-` read as `_`. Under 8 items the shape
 check above never fires, and a run that had just set its reply in `engaged`
 then wrote a 359-character `ENGAGED` section to its notes, following an
-instruction written before the ledger. The refusal names the list and says
-to follow such an instruction with the ledger instead. A section already
+instruction written before the key-value store. The refusal names the list and says
+to follow such an instruction with the key-value store instead. A section already
 there may stay as it was, shrink or be removed; only a write that starts or
 grows one is refused. The owner, writing in the notes panel, is not held to
 it.

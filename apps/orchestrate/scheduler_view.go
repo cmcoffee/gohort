@@ -117,11 +117,11 @@ func schedulerViewFor(user, kind, id string) (map[string]any, bool) {
 			notes["updated"] = n.UpdatedAt.In(loc).Format("Jan 2 3:04 PM")
 		}
 		out["notes"] = notes
-		// Its agent's ledger, which its runs use: what it holds, and where
-		// the editor's panel is (ledger.go).
-		out["ledger"] = map[string]any{
-			"summary": ledgerSummary(tn.ledger().store().Lists(), "its agent, across its chats and scheduled tasks, has"),
-			"panel":   "api/console/ledger/panel?" + url.Values{"kind": {kind}, "id": {id}}.Encode(),
+		// Its agent's key-value store, which its runs use: what it holds, and
+		// where the editor's panel is (kv_store.go).
+		out["kv_store"] = map[string]any{
+			"summary": kvSummary(tn.kvStore().store().Lists(), "its agent, across its chats and scheduled tasks, has"),
+			"panel":   "api/console/kv-store/panel?" + url.Values{"kind": {kind}, "id": {id}}.Encode(),
 		}
 	}
 	return out, true

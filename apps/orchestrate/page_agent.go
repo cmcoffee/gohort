@@ -415,9 +415,9 @@ func (ed *agentEditor) formFields() {
 			ui.FormField{Field: "disable_inferred", Type: "toggle", Invert: true, Label: "Searchable memory",
 				Help:   "Findings it saves as it works and looks up later with recall.",
 				Detail: "Off: it saves no findings and recall does not offer the ones it has, so it answers from its sources only. For an agent that should answer from authoritative material alone. The per-turn Clean switch does the same for one turn."},
-			ui.FormField{Field: "disable_ledger", Type: "toggle", Invert: true, Label: "Ledger",
+			ui.FormField{Field: "disable_kv_store", Type: "toggle", Invert: true, Label: "Key-Value Store",
 				Help:   "Exact entries it keeps by key, in lists: posts it replied to, ids to skip. Its chats and scheduled tasks share it.",
-				Detail: "It checks an item there before acting on it and sets it after, so it does not answer one post twice. Off: it has no ledger tool, in chats or on its scheduled tasks. What the ledger holds is kept, and Open ledger still shows it; turning it back on brings it back. For an agent with nothing to keep track of."},
+				Detail: "It checks an item there before acting on it and sets it after, so it does not answer one post twice. Off: it has no kv_store tool, in chats or on its scheduled tasks. What the store holds is kept, and Open key-value store still shows it; turning it back on brings it back. For an agent with nothing to keep track of."},
 			// (Working notes toggle removed: agent-wide notes were retired in
 			// favour of task and link-group notes on the Scheduler, and an
 			// agent's existing notes were kept as facts. See notes_retire.go.)

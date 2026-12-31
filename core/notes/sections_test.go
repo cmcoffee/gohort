@@ -188,9 +188,9 @@ func TestTheUntitledPartIsASection(t *testing.T) {
 	}
 }
 
-// A section listing items by id reads as a ledger, in any of the ways one is
+// A section listing items by id reads as a key-value store, in any of the ways one is
 // written; a list of rules, a dated log, prose and a short list do not.
-func TestALedgerIsAListOfItemsByID(t *testing.T) {
+func TestAKVStoreIsAListOfItemsByID(t *testing.T) {
 	ids := []string{"490a7b72", "11fe03c9", "8d34b0fe", "15de78e8", "aa84a2ff", "7bc4c800", "1a6fd926", "2e5319ce", "c01cbfe7"}
 	playbook := "## PLAYBOOK\nReply only to direct callouts.\nUpvote what you reply to.\n"
 	for name, sec := range map[string]string{
@@ -200,30 +200,30 @@ func TestALedgerIsAListOfItemsByID(t *testing.T) {
 		"numeric bullets": "## ENGAGED\n- 1735412\n- 1735413\n- 1735414\n- 1735415\n- 1735416\n- 1735417\n- 1735418\n- 1735419\n",
 		"kind and ref":    "## SKIP\nuser/41; user/42; #4021; #4022; post:9; post:10; comment:77; comment:78\n",
 	} {
-		if got, ok := LedgerSection(playbook + "\n" + sec); !ok || got == "PLAYBOOK" {
-			t.Errorf("%s: not read as a ledger (%q %v)", name, got, ok)
+		if got, ok := KVSection(playbook + "\n" + sec); !ok || got == "PLAYBOOK" {
+			t.Errorf("%s: not read as a key-value store (%q %v)", name, got, ok)
 		}
 	}
 	for name, doc := range map[string]string{
 		"rules": "## RULES\n- reply only to callouts\n- never post twice\n- upvote first\n- skip bots\n- one reply a thread\n- no links\n- be brief\n- thank corrections\n",
 		"dated log": "## CYCLES\n2026-12-26: 3 replies\n2026-12-27: 2 replies\n2026-12-28: 4 replies, 1 skip\n2026-12-25: none\n" +
 			"2026-12-24: 1 reply\n2026-12-23: 2 replies\n2026-12-22: 5 replies\n2026-12-21: 1 reply\n",
-		"hex words":                     "## WORDS\ndecade, facade, accede, beaded, deface, efface, acceded, defaced, faded\n",
-		"short list":                    "## ENGAGED\n" + strings.Join(ids[:5], ", ") + "\n",
-		"prose":                         "## NOTES\nThe feed was quiet tonight; the one callout (490a7b72) was already answered, so nothing was posted.\n",
-		"the ledger is not the largest": "## ENGAGED\n" + strings.Join(ids, ",") + "\n\n## PLAYBOOK\n" + strings.Repeat("Reply only to direct callouts and keep it short. ", 6) + "\n",
+		"hex words":                              "## WORDS\ndecade, facade, accede, beaded, deface, efface, acceded, defaced, faded\n",
+		"short list":                             "## ENGAGED\n" + strings.Join(ids[:5], ", ") + "\n",
+		"prose":                                  "## NOTES\nThe feed was quiet tonight; the one callout (490a7b72) was already answered, so nothing was posted.\n",
+		"the key-value store is not the largest": "## ENGAGED\n" + strings.Join(ids, ",") + "\n\n## PLAYBOOK\n" + strings.Repeat("Reply only to direct callouts and keep it short. ", 6) + "\n",
 	} {
-		if got, ok := LedgerSection(doc); ok {
-			t.Errorf("%s: read as a ledger (%q)", name, got)
+		if got, ok := KVSection(doc); ok {
+			t.Errorf("%s: read as a key-value store (%q)", name, got)
 		}
 	}
 }
 
-// A notes section named for a list the ledger keeps is a copy of it when it
+// A notes section named for a list the key-value store keeps is a copy of it when it
 // is new or has grown, whatever its size or shape; one left as it was, cut
 // down or removed is not, and a section named for no list never is.
-func TestANotesSectionNamedForALedgerListIsACopy(t *testing.T) {
-	lists := []LedgerList{{Name: "engaged", Count: 52}, {Name: "skip_for_now", Count: 3}, {Name: "muted-chats", Count: 1}}
+func TestANotesSectionNamedForAKVStoreListIsACopy(t *testing.T) {
+	lists := []KVList{{Name: "engaged", Count: 52}, {Name: "skip_for_now", Count: 3}, {Name: "muted-chats", Count: 1}}
 	before := "## PLAYBOOK\nreply to callouts\n## ENGAGED\npost:1, post:2"
 	for _, c := range []struct {
 		why, next, want string
@@ -237,12 +237,12 @@ func TestANotesSectionNamedForALedgerListIsACopy(t *testing.T) {
 		{"removed", "## PLAYBOOK\nreply to callouts and more", ""},
 		{"named for no list", before + "\n## ENGAGEMENTS\npost:1, post:2, post:3, post:4", ""},
 	} {
-		name, l, ok := LedgerCopy(before, c.next, lists)
+		name, l, ok := KVCopy(before, c.next, lists)
 		if name != c.want || ok != (c.want != "") || ok && l.Count == 0 {
 			t.Errorf("%s: %q %+v %v", c.why, name, l, ok)
 		}
 	}
-	if _, _, ok := LedgerCopy("", "## ENGAGED\npost:1", nil); ok {
-		t.Error("a copy of a list with no ledger")
+	if _, _, ok := KVCopy("", "## ENGAGED\npost:1", nil); ok {
+		t.Error("a copy of a list with no key-value store")
 	}
 }

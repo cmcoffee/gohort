@@ -182,7 +182,7 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 		"part":         {Type: "string", Description: "(edit) check, format_script or notes, as get shows them."},
 		"replace":      {Type: "string", Description: "(edit, with find) What the found passage becomes. Empty removes it."},
 		"append":       {Type: "string", Description: "(edit) A line added at the end; the rest is kept."},
-		"then":         {Type: "string", Description: fmt.Sprintf("(create, edit) What to do when it fires, in plain words. On edit it replaces ALL of it. Its runs share notes of up to %s characters for what one hands the next, not a log or rules. For items not to act on twice, name a ledger list to check before acting and set after; a lesson goes to remember.", notes.Thousands(OperatingNotesCap))},
+		"then":         {Type: "string", Description: fmt.Sprintf("(create, edit) What to do when it fires, in plain words. On edit it replaces ALL of it. Its runs share notes of up to %s characters for what one hands the next, not a log or rules. For items not to act on twice, name a kv_store list to check before acting and set after; a lesson goes to remember.", notes.Thousands(OperatingNotesCap))},
 		"time":         {Type: "string", Description: "(create; edit, to move a timer) When, in the user's own words: keep a zone they named (\"9am EST\"). at: \"1:10pm\", \"in 20 minutes\", or ISO8601. every: \"daily 08:00\", \"weekdays 17:00\", \"FRI 21:30\", \"every 15 minutes\", \"hourly\", \"09:00,13:00\", \"monthly on the 28th at 9am\" (or \"the last day\", \"the 2nd to last day\"), \"every year on Dec 25 at 9am\". Monitors: optional times of day to check (\"08:00,18:00\") instead of check_every."},
 		"name":         {Type: "string", Description: "Short name: optional on create, required to act on one."},
 		"agent":        {Type: "string", Description: "An existing agent, by name or id, default you: who is woken (at), runs it (every) or checks (agent_says); for list / delete, whose schedules (\"all\" lists every agent you own)."},
@@ -1471,7 +1471,7 @@ func scheduleEdit(ctx context.Context, owner, controllerAgentID string, hasFleet
 // scheduleNotesEdit makes change to a schedule's notes, what its runs keep
 // for the next. Only those runs could write them, so an agent asked in a chat
 // to tidy them had no way in but to delete the schedule and make it again,
-// which lost its notes and its ledger with them. The write goes through the
+// which lost its notes and its key-value store with them. The write goes through the
 // notes tool's own handler: the cap and its refusal are the same sentence
 // whoever writes.
 func scheduleNotesEdit(ctx context.Context, tn taskNotes, name string, change missionChange) (string, error) {
@@ -1489,7 +1489,7 @@ func scheduleNotesEdit(ctx context.Context, tn taskNotes, name string, change mi
 	return fmt.Sprintf("Changed %q's notes; its next run reads them. %s", name, msg), nil
 }
 
-// scheduleNotesShown is a schedule's notes and ledger as get shows them, so
+// scheduleNotesShown is a schedule's notes and key-value store as get shows them, so
 // a chat can answer what a schedule's runs have kept.
 func scheduleNotesShown(tn taskNotes) string {
 	if !tn.live() {
@@ -1501,8 +1501,8 @@ func scheduleNotesShown(tn taskNotes) string {
 		out = fmt.Sprintf("\n\nIts notes, what its runs keep for the next, in full (%s of %s characters; change them with edit and part=\"notes\"):\n\n%s",
 			notes.Thousands(len([]rune(text))), notes.Thousands(tn.cap()), text)
 	}
-	if said := ledgerSummary(tn.ledger().store().Lists(), "its agent, across its chats and scheduled tasks, has"); said != "" {
-		out += "\n\nIts ledger: " + said
+	if said := kvSummary(tn.kvStore().store().Lists(), "its agent, across its chats and scheduled tasks, has"); said != "" {
+		out += "\n\nIts key-value store: " + said
 	}
 	return out
 }

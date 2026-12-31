@@ -69,12 +69,12 @@ func LinkNotesCap(members int) int {
 //
 // Said before the run writes, every run. The block once told a run its notes
 // were "the only thing that survives between runs", which was never true of
-// pinned memory and stopped being true of a ledger; told that, a run kept
+// pinned memory and stopped being true of a key-value store; told that, a run kept
 // lessons, rules, id lists and a log of itself in 1,500 characters, and had
 // most writes refused for length.
 type NotesFrame struct {
 	Limit    int  // the block's limit in characters
-	Ledger   bool // the run has the agent's ledger
+	KVStore  bool // the run has the agent's key-value store
 	Remember bool // the run has pinned memory (remember)
 }
 
@@ -82,12 +82,12 @@ type NotesFrame struct {
 func (f NotesFrame) purpose() string {
 	s := " They hand the next run what is still open and what to do next, under section names that say what it does with them. They are not a log of this run: its results are kept apart."
 	switch {
-	case f.Remember && f.Ledger:
-		s += " A lesson every run should know goes to pinned memory with remember, and items handled or to skip, by id, go in the ledger."
+	case f.Remember && f.KVStore:
+		s += " A lesson every run should know goes to pinned memory with remember, and items handled or to skip, by id, go in the key-value store (kv_store)."
 	case f.Remember:
 		s += " A lesson every run should know goes to pinned memory with remember."
-	case f.Ledger:
-		s += " Items handled or to skip, by id, go in the ledger."
+	case f.KVStore:
+		s += " Items handled or to skip, by id, go in the key-value store (kv_store)."
 	}
 	return s
 }

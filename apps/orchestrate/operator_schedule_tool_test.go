@@ -955,10 +955,10 @@ print("New stable: " + new[0] if new else "SKIP")`
 	}
 }
 
-// A schedule's notes and ledger are read and changed from a chat. Only the
+// A schedule's notes and key-value store are read and changed from a chat. Only the
 // schedule's own runs could write its notes, so an agent asked to drop a
 // list of ids from them answered that it had to delete the schedule and make
-// it again, which loses its notes and its ledger with it. get shows both;
+// it again, which loses its notes and its key-value store with it. get shows both;
 // edit with part="notes" changes the notes, held to their cap.
 func TestAnAgentReadsAndTidiesAScheduledRunsNotes(t *testing.T) {
 	linkTestSetup(t)
@@ -974,7 +974,7 @@ func TestAnAgentReadsAndTidiesAScheduledRunsNotes(t *testing.T) {
 	if _, err := tn.tool()[0].Handler(context.Background(), map[string]any{"text": written}); err != nil {
 		t.Fatal(err)
 	}
-	tn.ledger().store().Set("engaged", []notes.LedgerEntry{{Key: "post:1"}, {Key: "post:2"}}, time.Now())
+	tn.kvStore().store().Set("engaged", []notes.KVEntry{{Key: "post:1"}, {Key: "post:2"}}, time.Now())
 	tool := scheduleToolDef(nil, "u", "a1", nil, &recordingRecurring{})
 	call := func(args map[string]any) (string, error) { return tool.Handler(context.Background(), args) }
 
@@ -982,7 +982,7 @@ func TestAnAgentReadsAndTidiesAScheduledRunsNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Reply to callouts.", "ENGAGED: post:1 post:2 post:3", `part="notes"`, "Its ledger:", "engaged 2"} {
+	for _, want := range []string{"Reply to callouts.", "ENGAGED: post:1 post:2 post:3", `part="notes"`, "Its key-value store:", "engaged 2"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("get does not show %q:\n%s", want, got)
 		}
@@ -994,10 +994,10 @@ func TestAnAgentReadsAndTidiesAScheduledRunsNotes(t *testing.T) {
 	if _, err := call(map[string]any{"action": "edit", "name": "engagement cycle", "part": "notes", "find": "ENGAGED: post:1 post:2 post:3\n\n", "replace": ""}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := call(map[string]any{"action": "edit", "name": "engagement cycle", "part": "notes", "append": "Replied ids: ledger list engaged."}); err != nil {
+	if _, err := call(map[string]any{"action": "edit", "name": "engagement cycle", "part": "notes", "append": "Replied ids: kv_store list engaged."}); err != nil {
 		t.Fatal(err)
 	}
-	want := "PLAYBOOK: check before replying.\n\nReplied ids: ledger list engaged."
+	want := "PLAYBOOK: check before replying.\n\nReplied ids: kv_store list engaged."
 	if now := strings.TrimSpace(tn.load().Text); now != want {
 		t.Errorf("notes after the edits:\n%q\nwant\n%q", now, want)
 	}

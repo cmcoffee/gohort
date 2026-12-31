@@ -219,24 +219,24 @@ func OverCapAdvice(text string) string {
 	return "Largest sections: " + strings.Join(parts, ", ") + "."
 }
 
-// ledgerMinItems is how many items a section must list before it reads as a
-// ledger: fewer is a short list that belongs in notes.
-const ledgerMinItems = 8
+// kvMinItems is how many items a section must list before it reads as a
+// key-value store: fewer is a short list that belongs in notes.
+const kvMinItems = 8
 
-// ledgerBulletRE is a list item's marker: a bullet or a number with a stop.
-var ledgerBulletRE = regexp.MustCompile(`^\s*(?:[-*+•]|\d+[.)])\s+`)
+// kvBulletRE is a list item's marker: a bullet or a number with a stop.
+var kvBulletRE = regexp.MustCompile(`^\s*(?:[-*+•]|\d+[.)])\s+`)
 
-// ledgerIDRE finds what may name one thing: a hex or numeric run of six or
+// kvIDRE finds what may name one thing: a hex or numeric run of six or
 // more (490a7b72, 1735412), a kind and a number (post:11, user/42) or a
-// numbered ref (#4021). ledgerItem keeps only a match holding a digit, so a
+// numbered ref (#4021). kvItem keeps only a match holding a digit, so a
 // word spelled in hex letters ("decade") is not an id, and a date or a count
 // (2026-12-28, 3 tries) matches nothing: a dated log or a list of rules is
-// not read as a ledger.
-var ledgerIDRE = regexp.MustCompile(`(?i)\b[0-9a-f]{6,}\b|\b[a-z]+[:#/][a-z_]*\d|#\d{2,}`)
+// not read as a key-value store.
+var kvIDRE = regexp.MustCompile(`(?i)\b[0-9a-f]{6,}\b|\b[a-z]+[:#/][a-z_]*\d|#\d{2,}`)
 
-// ledgerItem reports whether a list item names one thing by id.
-func ledgerItem(piece string) bool {
-	for _, m := range ledgerIDRE.FindAllString(piece, -1) {
+// kvItem reports whether a list item names one thing by id.
+func kvItem(piece string) bool {
+	for _, m := range kvIDRE.FindAllString(piece, -1) {
 		if strings.IndexAny(m, "0123456789") >= 0 {
 			return true
 		}
@@ -244,20 +244,20 @@ func ledgerItem(piece string) bool {
 	return false
 }
 
-// LedgerCopy is a section of next named for one of lists that is new in next
+// KVCopy is a section of next named for one of lists that is new in next
 // or longer than it was in current: notes taking on what that list holds.
 // The names match apart from case, a space or - reading as _, so a section
 // "ENGAGED" names the list engaged. A section already there may stay as it
 // is, shrink or go; only growing it counts.
 //
-// Unlike LedgerSection, this is no guess at a shape: a section named for a
-// list the ledger already keeps is a second copy of it whatever its size,
+// Unlike KVSection, this is no guess at a shape: a section named for a
+// list the key-value store already keeps is a second copy of it whatever its size,
 // and a copy kept in notes is read whole every run and drifts from the list.
-func LedgerCopy(current, next string, lists []LedgerList) (string, LedgerList, bool) {
+func KVCopy(current, next string, lists []KVList) (string, KVList, bool) {
 	if len(lists) == 0 {
-		return "", LedgerList{}, false
+		return "", KVList{}, false
 	}
-	byName := make(map[string]LedgerList, len(lists))
+	byName := make(map[string]KVList, len(lists))
 	for _, l := range lists {
 		byName[l.Name] = l
 	}
@@ -281,17 +281,17 @@ func LedgerCopy(current, next string, lists []LedgerList) (string, LedgerList, b
 			return s.name, l, true
 		}
 	}
-	return "", LedgerList{}, false
+	return "", KVList{}, false
 }
 
-// LedgerSection is the largest section of text when it is a list of items
-// named by id (a ledger of things handled or to skip), and whether it is.
+// KVSection is the largest section of text when it is a list of items
+// named by id (a key-value store of things handled or to skip), and whether it is.
 //
-// Detected by shape, not judged: at least ledgerMinItems items, a line or a
+// Detected by shape, not judged: at least kvMinItems items, a line or a
 // comma- or semicolon-separated piece each, and half or more of them carrying
 // an id. A notes write refused over the limit names it, so the agent moves the
 // list to where lists of that kind are looked up by key instead of read whole.
-func LedgerSection(text string) (string, bool) {
+func KVSection(text string) (string, bool) {
 	secs := splitSections(text)
 	if len(secs) == 0 {
 		return "", false
@@ -309,17 +309,17 @@ func LedgerSection(text string) (string, bool) {
 	items, ids := 0, 0
 	for _, line := range strings.Split(body, "\n") {
 		for _, piece := range strings.FieldsFunc(line, func(r rune) bool { return r == ',' || r == ';' }) {
-			piece = strings.TrimSpace(ledgerBulletRE.ReplaceAllString(piece, ""))
+			piece = strings.TrimSpace(kvBulletRE.ReplaceAllString(piece, ""))
 			if piece == "" {
 				continue
 			}
 			items++
-			if ledgerItem(piece) {
+			if kvItem(piece) {
 				ids++
 			}
 		}
 	}
-	if items < ledgerMinItems || ids*2 < items {
+	if items < kvMinItems || ids*2 < items {
 		return "", false
 	}
 	name := top.name

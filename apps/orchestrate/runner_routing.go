@@ -303,9 +303,9 @@ func (t *chatTurn) frameworkConversationalTools(sess *ToolSession) []AgentToolDe
 	if !t.explicitOff() {
 		out = append(out, t.linkEntitiesToolDef(), t.recallAboutToolDef(), t.forgetGraphToolDef())
 	}
-	// The agent's own ledger (ledger.go): not on a fire, which carries its
+	// The agent's own key-value store (kv_store.go): not on a fire, which carries its
 	// task's beside its notes.
-	out = append(out, t.ledgerToolForTurn()...)
+	out = append(out, t.kvToolForTurn()...)
 	// Working notes (rewritable running-state block) — its own opt-in layer,
 	// independent of the Explicit/Reference memory toggles.
 	if t.agent.EnableNotes {

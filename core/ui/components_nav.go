@@ -87,7 +87,7 @@ func (m ModalButton) MarshalJSON() ([]byte, error) {
 
 // SelectView is a dropdown over a set with the chosen member's contents below
 // it, for a page that is "pick one, then see and work on what is in it": a
-// collection and its documents, a ledger's lists and their entries.
+// collection and its documents, a key-value store's lists and their entries.
 //
 // The chosen option's value fills {Param} in every URL inside Body and
 // Actions (as a row's fields fill an Expand's), and both are mounted again

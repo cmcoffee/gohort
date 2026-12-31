@@ -553,23 +553,23 @@ func TestTheWeeklyPassSweepsEachUsersAgents(t *testing.T) {
 	}
 }
 
-// The nightly pass sweeps what has expired out of every ledger: an agent's
+// The nightly pass sweeps what has expired out of every key-value store: an agent's
 // own, in its person's store, and a scheduled task's, beside the task
 // records. An expired entry already read as gone; until something met it, it
 // was still stored and still counted in the prompt's line and the editor.
-func TestTheNightlyPassSweepsEveryLedger(t *testing.T) {
+func TestTheNightlyPassSweepsEveryKVStore(t *testing.T) {
 	root := depStores(t, "u")
 	tasks := &DBase{Store: kvlite.MemStore()}
 	prevRoot := RootDB
 	RootDB = tasks
 	t.Cleanup(func() { RootDB = prevRoot })
 	then := time.Now().Add(-2 * time.Hour)
-	entries := []corenotes.LedgerEntry{{Key: "gone", Expires: then.Add(time.Hour)}, {Key: "kept"}}
-	agent := ledgerScope{db: UserDB(root, "u"), ns: factsNamespace("ag")}.store()
+	entries := []corenotes.KVEntry{{Key: "gone", Expires: then.Add(time.Hour)}, {Key: "kept"}}
+	agent := kvScope{db: UserDB(root, "u"), ns: factsNamespace("ag")}.store()
 	agent.Set("skip", entries, then)
-	// A task's own ledger from before its agent's took over, left in the
+	// A task's own key-value store from before its agent's took over, left in the
 	// root store if its task has not run since.
-	task := newTaskNotes(corenotes.TaskSurfaceStanding, "u", "cycle").ownLedger()
+	task := newTaskNotes(corenotes.TaskSurfaceStanding, "u", "cycle").ownKV()
 	task.Set("engaged", entries, then)
 	if a, b := agent.CountList("skip"), task.CountList("engaged"); a != 2 || b != 2 {
 		t.Fatalf("before the pass both count the expired entry: %d %d", a, b)
@@ -577,9 +577,9 @@ func TestTheNightlyPassSweepsEveryLedger(t *testing.T) {
 
 	runMemoryLifecycle(context.Background())
 	if got := agent.Lists(); len(got) != 1 || got[0].Count != 1 {
-		t.Errorf("the agent's ledger after the pass: %v", got)
+		t.Errorf("the agent's key-value store after the pass: %v", got)
 	}
 	if got := task.Lists(); len(got) != 1 || got[0].Count != 1 {
-		t.Errorf("the task's ledger after the pass: %v", got)
+		t.Errorf("the task's key-value store after the pass: %v", got)
 	}
 }

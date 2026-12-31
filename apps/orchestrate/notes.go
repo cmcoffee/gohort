@@ -152,65 +152,65 @@ func (T *OrchestrateApp) notesRoute(at memAt) http.HandlerFunc {
 type notesCopy struct {
 	name  string // "your Working notes" / "this task's notes"
 	lands string // finishes the confirmation sentence after a whole-block write
-	// ledger, where set, is said when a write is refused over the limit and
-	// its largest section is a list of items named by id (notes.LedgerSection):
+	// key-value store, where set, is said when a write is refused over the limit and
+	// its largest section is a list of items named by id (notes.KVSection):
 	// where such a list goes instead, with %q for the section. Set only where
-	// that place comes with the notes: a task's runs get the ledger tool
-	// beside update_notes (ledger.go).
-	ledger string
-	// lists, where set, is what that ledger holds. A write that starts or
+	// that place comes with the notes: a task's runs get the kv_store tool
+	// beside update_notes (kv_store.go).
+	kvStore string
+	// lists, where set, is what that key-value store holds. A write that starts or
 	// grows a section named for one of its lists is refused whatever its
-	// size (notes.LedgerCopy): notes keeping a second copy of a list the
-	// ledger keeps, which an instruction written before the ledger asks for.
-	lists func() []notes.LedgerList
+	// size (notes.KVCopy): notes keeping a second copy of a list the
+	// key-value store keeps, which an instruction written before the key-value store asks for.
+	lists func() []notes.KVList
 }
 
-// copiesLedger refuses a write by the agent that would start or grow a
-// section of current named for a list the ledger holds; nil otherwise. The
+// copiesKV refuses a write by the agent that would start or grow a
+// section of current named for a list the key-value store holds; nil otherwise. The
 // person, writing in the notes panel, is not held to it.
-func (c notesCopy) copiesLedger(ctx context.Context, ns, current, next string) error {
+func (c notesCopy) copiesKV(ctx context.Context, ns, current, next string) error {
 	if c.lists == nil || notesWrittenByPerson(ctx) {
 		return nil
 	}
-	section, l, ok := notes.LedgerCopy(current, next, c.lists())
+	section, l, ok := notes.KVCopy(current, next, c.lists())
 	if !ok {
 		return nil
 	}
-	Log("[notes] %s: %q copies the ledger list %s; refused", ns, section, l.Name)
+	Log("[notes] %s: %q copies the key-value store list %s; refused", ns, section, l.Name)
 	held := fmt.Sprintf("%d entries", l.Count)
 	if l.Count == 1 {
 		held = "1 entry"
 	}
-	return fmt.Errorf("NOT saved: the %q section is a copy of the ledger list %s (%s), which is where those entries are kept: after acting on one, ledger set it with list=%q; before acting, ledger check it there. Put any items from the section that are not in that list yet into it with ledger set, and leave the section out of %s. An instruction to keep them in notes was written before the ledger: follow it with the ledger list instead", section, l.Name, held, l.Name, c.name)
+	return fmt.Errorf("NOT saved: the %q section is a copy of the key-value store list %s (%s), which is where those entries are kept: after acting on one, kv_store set it with list=%q; before acting, kv_store check it there. Put any items from the section that are not in that list yet into it with kv_store set, and leave the section out of %s. An instruction to keep them in notes was written before the key-value store: follow it with the key-value store list instead", section, l.Name, held, l.Name, c.name)
 }
 
-// writesLedger reports whether a section write is itself a list of items by
+// writesKV reports whether a section write is itself a list of items by
 // id, where c says such a list goes elsewhere.
-func (c notesCopy) writesLedger(section, text string) bool {
-	if c.ledger == "" || strings.TrimSpace(text) == "" {
+func (c notesCopy) writesKV(section, text string) bool {
+	if c.kvStore == "" || strings.TrimSpace(text) == "" {
 		return false
 	}
-	_, ok := notes.LedgerSection("## " + section + "\n" + text)
+	_, ok := notes.KVSection("## " + section + "\n" + text)
 	return ok
 }
 
-// ledgerAdvice is c's word on a refused write's largest section, when it is
-// a ledger; "" otherwise.
-func (c notesCopy) ledgerAdvice(text string) string {
-	if c.ledger == "" {
+// kvAdvice is c's word on a refused write's largest section, when it is
+// a key-value store; "" otherwise.
+func (c notesCopy) kvAdvice(text string) string {
+	if c.kvStore == "" {
 		return ""
 	}
-	name, ok := notes.LedgerSection(text)
+	name, ok := notes.KVSection(text)
 	if !ok {
 		return ""
 	}
-	return " " + fmt.Sprintf(c.ledger, name)
+	return " " + fmt.Sprintf(c.kvStore, name)
 }
 
 var (
 	agentNotesCopy = notesCopy{name: "your Working notes", lands: "this block now appears in full at the top of every future turn"}
 	taskNotesCopy  = notesCopy{name: "this task's notes", lands: "the next run of this task reads this block",
-		ledger: "%q is a list of items by id: a list like that belongs in the ledger, one entry per item in a list named for what it holds (set it after acting, check it before), where it is looked up by key instead of read whole every run. Move the items there with ledger set, drop the section, and keep in notes only the rule for using it."}
+		kvStore: "%q is a list of items by id: a list like that belongs in the key-value store, one entry per item in a list named for what it holds (set it after acting, check it before), where it is looked up by key instead of read whole every run. Move the items there with kv_store set, drop the section, and keep in notes only the rule for using it."}
 )
 
 // notesToolParams is the shared parameter schema. Shared rather than written
@@ -372,7 +372,7 @@ func notesWriteHandler(db Database, ns, seed string, c notesCopy, limit int) fun
 			if err != nil {
 				return "", err
 			}
-			if err := c.copiesLedger(ctx, ns, current, next); err != nil {
+			if err := c.copiesKV(ctx, ns, current, next); err != nil {
 				return "", err
 			}
 			// Over the limit, the agent's section is kept as written and the
@@ -380,10 +380,10 @@ func notesWriteHandler(db Database, ns, seed string, c notesCopy, limit int) fun
 			// in the notes panel is refused instead, and so is a write the
 			// condensing could not fit.
 			condensed := ""
-			ledger := c.writesLedger(section, text)
-			if n := len([]rune(next)); n > limit && ledger {
+			kvStore := c.writesKV(section, text)
+			if n := len([]rune(next)); n > limit && kvStore {
 				// A list of ids growing past the limit is not condensed around:
-				// that would shorten the playbook to make room for the ledger.
+				// that would shorten the playbook to make room for the key-value store.
 				// Refused, the agent is told where such a list goes.
 				Log("[notes] %s: %q is a list of ids over the limit; refused rather than condensing the rest", ns, section)
 			} else if n > limit && !notesWrittenByPerson(ctx) {
@@ -401,10 +401,10 @@ func notesWriteHandler(db Database, ns, seed string, c notesCopy, limit int) fun
 				if advice := notes.OverCapAdvice(next); advice != "" {
 					msg += " " + advice
 				}
-				if ledger {
-					msg += " " + fmt.Sprintf(c.ledger, section)
+				if kvStore {
+					msg += " " + fmt.Sprintf(c.kvStore, section)
 				} else {
-					msg += c.ledgerAdvice(next)
+					msg += c.kvAdvice(next)
 				}
 				return "", fmt.Errorf("%s This block injects into every turn, so it must stay compact", msg)
 			}
@@ -423,12 +423,12 @@ func notesWriteHandler(db Database, ns, seed string, c notesCopy, limit int) fun
 				section, c.name, len([]rune(next)), limit), nil
 		}
 		if c.lists != nil {
-			if err := c.copiesLedger(ctx, ns, ResolveOperatingNotes(db, ns, seed).Text, text); err != nil {
+			if err := c.copiesKV(ctx, ns, ResolveOperatingNotes(db, ns, seed).Text, text); err != nil {
 				return "", err
 			}
 		}
 		if n := len([]rune(text)); n > limit {
-			return "", fmt.Errorf("NOT saved: %s would be %d characters, %s. To change one part only, pass section: the rest of the block is condensed to make room.%s This block injects into every turn, so it must stay compact", c.name, n, overLimitAdvice(n, limit), c.ledgerAdvice(text))
+			return "", fmt.Errorf("NOT saved: %s would be %d characters, %s. To change one part only, pass section: the rest of the block is condensed to make room.%s This block injects into every turn, so it must stay compact", c.name, n, overLimitAdvice(n, limit), c.kvAdvice(text))
 		}
 		_, over := notes.SaveOperatingNotesWithin(db, ns, text, limit)
 		if over {

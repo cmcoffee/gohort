@@ -122,12 +122,12 @@ characters") and what they are for: what the next run needs to pick up, under
 section names that say what it does with them, not a log of the run (its
 results are kept apart). It sends what does not belong to the places the run
 has, from the agent's settings (`notes.NotesFrame`): a lesson to pinned memory
-with `remember`, items handled or to skip by id to the ledger. `update_notes`
+with `remember`, items handled or to skip by id to the key-value store. `update_notes`
 says the same, and `schedule`'s `then` says it to whoever writes the task.
 
 Until then the block told every run its notes were "the only thing that
 survives between runs, so what is not here is lost". That was never true of
-pinned memory and stopped being true with the ledger. A run told so kept
+pinned memory and stopped being true with the key-value store. A run told so kept
 lessons, rules, id lists and a log of itself in 1,500 characters: cleared, its
 first write was 1,970 characters and took four tries to save.
 
