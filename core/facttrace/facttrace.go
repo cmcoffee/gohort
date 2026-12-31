@@ -47,6 +47,23 @@ type Detail struct {
 type Source struct {
 	Label string
 	Text  string
+	// Kinds, when set, are the only kinds of detail looked up in this
+	// source; none means every kind. A clock stamp gives dates and times,
+	// and a figure that only matches its minute or day was not read there.
+	Kinds []string
+}
+
+// gives is whether s is a source for a detail of kind.
+func (s Source) gives(kind string) bool {
+	if len(s.Kinds) == 0 {
+		return true
+	}
+	for _, k := range s.Kinds {
+		if k == kind {
+			return true
+		}
+	}
+	return false
 }
 
 // Trace is where one detail was found: the source's label and the line it is
@@ -245,7 +262,7 @@ func Find(details []Detail, sources []Source) []Trace {
 		t := Trace{Detail: d}
 		re := matcher(d)
 		for i, s := range norm {
-			if re == nil {
+			if re == nil || !sources[i].gives(d.Kind) {
 				continue
 			}
 			if loc := re.FindStringIndex(s); loc != nil {

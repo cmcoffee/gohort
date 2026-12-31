@@ -517,7 +517,13 @@ func (lr *loopRun) factSources(reply string) []facttrace.Source {
 		switch {
 		case m.Content == "" || (m.Role == "assistant" && m.Content == reply):
 		case m.Role == "user":
-			out = append(out, facttrace.Source{Label: "the person's message", Text: m.Content})
+			stamp, said := splitClockStamp(m.Content)
+			if stamp != "" {
+				out = append(out, clockStampSource(stamp))
+			}
+			if strings.TrimSpace(said) != "" {
+				out = append(out, facttrace.Source{Label: "the person's message", Text: said})
+			}
 		case m.Role == "assistant":
 			if before[m.Content] {
 				out = append(out, facttrace.Source{Label: "an earlier reply", Text: m.Content})
@@ -700,6 +706,31 @@ func readFactAnswers(answer string) map[int]factAnswer {
 // trimQuoteMarks takes the quotation marks off copied words.
 func trimQuoteMarks(s string) string {
 	return strings.TrimSpace(strings.Trim(strings.TrimSpace(s), "\"'\u201C\u201D`"))
+}
+
+// clockStampPrefix opens the date and time the loop puts on a person's
+// message (setupHistory).
+const clockStampPrefix = "[Current date & time:"
+
+// splitClockStamp separates the clock stamp at the head of a person's
+// message from what they wrote. No stamp: stamp is "" and said is content.
+func splitClockStamp(content string) (stamp, said string) {
+	if !strings.HasPrefix(content, clockStampPrefix) {
+		return "", content
+	}
+	end := strings.Index(content, "]")
+	if end < 0 {
+		return "", content
+	}
+	return content[:end+1], strings.TrimLeft(content[end+1:], "\n")
+}
+
+// clockStampSource is a clock stamp as a source of dates and times only.
+// Read as a whole, its minute and day matched any figure that happened to
+// share them: at 10:31 a reply's "31G a day" was found in the stamp and
+// nobody asked where it came from.
+func clockStampSource(stamp string) facttrace.Source {
+	return facttrace.Source{Label: "the date and time", Text: stamp, Kinds: []string{facttrace.KindDate, facttrace.KindTime}}
 }
 
 // factHaystack is every source folded to lower case and single spaces, for
@@ -889,7 +920,11 @@ func (lr *loopRun) claimInConversation(claim string, notes []string) (where []st
 			add(sourceLabel(calls[r.ID]), r.Content)
 		}
 		if m.Role == "user" && i != latest && lr.cfg.LiveClaimSpeaker == "" && !strings.HasPrefix(m.Content, frameworkNoticeTag) {
-			add("the person's earlier message", m.Content)
+			stamp, said := splitClockStamp(m.Content)
+			if stamp != "" {
+				srcs = append(srcs, clockStampSource(stamp))
+			}
+			add("the person's earlier message", said)
 		}
 	}
 	for _, r := range lr.turnToolOutputs {

@@ -146,3 +146,29 @@ func TestFindKeepsWholeCharacters(t *testing.T) {
 }
 
 func utf8Valid(s string) bool { return strings.ToValidUTF8(s, "\uFFFD") == s }
+
+// A source limited to some kinds is looked in only for those: a figure that
+// shares a clock stamp's day or minute was not read there, and a date or a
+// time the stamp gives was.
+func TestASourceOfSomeKindsGivesOnlyThose(t *testing.T) {
+	stamp := Source{Label: "clock", Text: "[Current date & time: Thu, December 31, 2026 at 10:31 PM UTC]", Kinds: []string{KindDate, KindTime}}
+	reply := "It grows about 31G a day; checked at 10:31 on December 31."
+	found := map[string]string{}
+	for _, tr := range Find(Details(reply), []Source{stamp}) {
+		if tr.Found {
+			found[tr.Kind+":"+tr.Text] = tr.Label
+		}
+	}
+	if _, ok := found[KindNumber+":31"]; ok {
+		t.Errorf("a figure was found in the stamp's day or minute: %v", found)
+	}
+	if found[KindTime+":10:31"] != "clock" || found[KindDate+":December 31"] != "clock" {
+		t.Errorf("the stamp's own date and time were not found in it: %v", found)
+	}
+	stamp.Kinds = nil
+	for _, tr := range Find([]Detail{{Text: "31", Kind: KindNumber}}, []Source{stamp}) {
+		if !tr.Found {
+			t.Errorf("a source of every kind gives a figure too")
+		}
+	}
+}

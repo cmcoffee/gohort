@@ -919,3 +919,43 @@ func atFixedTime(msgs []Message) []Message {
 	}
 	return out
 }
+
+// The clock stamp on a person's message is a source of dates and times only:
+// at 10:31 on the 31st, a reply's "31G a day" was found in it and the agent
+// was never asked where the figure came from. Their own words are still read
+// for every kind.
+func TestTheClockStampGivesOnlyDatesAndTimes(t *testing.T) {
+	stamp := "[Current date & time: Thu, December 31, 2026 at 10:31 PM UTC]"
+	lr := &loopRun{history: []Message{
+		{Role: "user", Content: stamp + "\n\nhow fast is the disk filling? it had 512G free"},
+	}}
+	reply := "It grows about 31G a day from the 512G free; checked at 10:31 on December 31."
+	lr.history = append(lr.history, Message{Role: "assistant", Content: reply})
+	got := map[string]string{}
+	for _, tr := range facttrace.Find(facttrace.Details(reply), lr.factSources(reply)) {
+		got[tr.Text] = tr.Label
+	}
+	if l := got["31"]; l != "" {
+		t.Errorf("31 was found in %q", l)
+	}
+	if got["10:31"] != "the date and time" || got["December 31"] != "the date and time" {
+		t.Errorf("the stamp's date and time: %v", got)
+	}
+	if got["512"] != "the person's message" {
+		t.Errorf("what the person wrote is still read: %v", got)
+	}
+}
+
+// The grounding check's own look-up reads an earlier message's clock stamp
+// for dates and times only too: "31" shares the stamp's day and the claim
+// shares its month, and that once counted as the figure being read.
+func TestAClaimIsNotBorneOutByTheClockStamp(t *testing.T) {
+	lr := &loopRun{history: []Message{
+		{Role: "user", Content: "[Current date & time: Thu, December 31, 2026 at 10:31 PM UTC]\n\nhow is the backup?"},
+		{Role: "assistant", Content: "Checking."},
+		{Role: "user", Content: "and since then?"},
+	}}
+	if where, ok := lr.claimInConversation("The December backup grew 31 GB.", nil); ok {
+		t.Errorf("the figure was borne out by the clock stamp: %v", where)
+	}
+}
