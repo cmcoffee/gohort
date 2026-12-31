@@ -25,6 +25,7 @@ import (
 	"github.com/cmcoffee/gohort/apps/orchestrate"
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/agenthost"
+	"github.com/cmcoffee/gohort/core/bgrun"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/ui"
 )
@@ -195,8 +196,9 @@ func (T *Anvil) appProjectOf(c *jsonapi.Call) (Project, string, error) {
 	return p, base, nil
 }
 
-// handleAppInstall installs the working copy, through every check and gate,
-// and commits it.
+// handleAppInstall starts installing the working copy, through every check
+// and gate, and committing it, in the background (install_live.go): it
+// answers at once, and the page follows the install on GET.
 func (T *Anvil) handleAppInstall(c *jsonapi.Call, _ struct{}) (any, error) {
 	p, base, err := T.appProjectOf(c)
 	if err != nil {
@@ -204,14 +206,11 @@ func (T *Anvil) handleAppInstall(c *jsonapi.Call, _ struct{}) (any, error) {
 	}
 	// Install is the person's own change: their request, when it proved they
 	// are an administrator, keeps a shared app shared through it.
-	msg, err := installAppCheckout(ContextWithProvedAdmin(c.R.Context(), c.R, c.User), c.UDB, c.User, p, base)
-	if broken, ok := savedBroken(err); ok {
-		return map[string]any{"ok": true, "message": msg, "broken": broken.Problem}, nil
-	}
-	if err != nil {
-		return nil, jsonapi.Status(409, err.Error())
-	}
-	return map[string]any{"ok": true, "message": msg}, nil
+	ctx := ContextWithProvedAdmin(c.R.Context(), c.R, c.User)
+	udb, user := c.UDB, c.User
+	return liveInstalls.runInstall(ctx, p.ID, false, func(ctx context.Context) installResult {
+		return installEnded(installAppCheckout(ctx, udb, user, p, base))
+	})
 }
 
 // installAppCheckout installs the checkout as user and, when it went in,
@@ -230,11 +229,13 @@ func installAppCheckout(ctx context.Context, udb Database, user string, p Projec
 	}
 	// What was saved to the app since this checkout took it comes in first,
 	// merged with the work; an overlap stops the install as a conflict.
+	bgrun.ReportTaskProgress(ctx, "taking what changed in the app since this checkout")
 	inHistory, err := takeAppChanges(ctx, user, p.AppSlug, base)
 	if err != nil {
 		return "", err
 	}
 	_, err = o.InstallAppFolder(ctx, user, base, note)
+	bgrun.ReportTaskProgress(ctx, "committing")
 	broken, isBroken := savedBroken(err)
 	if err != nil && !isBroken {
 		return "", folderError(base, err)
@@ -352,36 +353,43 @@ func (T *Anvil) handleAppInstallNew(c *jsonapi.Call, _ struct{}) (any, error) {
 	if err != nil {
 		return nil, jsonapi.Status(503, err.Error())
 	}
-	ctx := c.R.Context()
-	slug, name, err := o.AppFolderSlug(ctx, c.User, base)
+	slug, name, err := o.AppFolderSlug(c.R.Context(), c.User, base)
 	if err != nil {
 		return nil, jsonapi.Status(409, folderError(base, err).Error())
 	}
 	if have, ok := LoadAppSpec(c.User, slug); ok {
 		return nil, jsonapi.Status(409, fmt.Sprintf("you already have an app %q at /apps/%s/: to change it, open it with New project, One of your apps; for a new app, give this one another name (or slug) in app.json", have.Name, slug))
 	}
+	udb, user := c.UDB, c.User
+	return liveInstalls.runInstall(c.R.Context(), p.ID, true, func(ctx context.Context) installResult {
+		return installEnded(T.installNewApp(ctx, o, udb, user, p, base, slug, name))
+	})
+}
+
+// installNewApp installs the project's folder at base as user's new app
+// slug and makes the project that app's, or says why not.
+func (T *Anvil) installNewApp(ctx context.Context, o *orchestrate.OrchestrateApp, udb Database, user string, p Project, base, slug, name string) (string, error) {
 	// The install leaves the folder's live marker in the checkout; it is the
 	// install's business, not the history's.
 	if err := excludeFromGit(base, appLiveMarker); err != nil {
 		Log("[anvil] %s: the live marker could not be kept out of git: %v", p.ID, err)
 	}
-	_, err = o.InstallAppFolder(ctx, c.User, base, "Installed from Anvil as a new app")
+	_, err := o.InstallAppFolder(ctx, user, base, "Installed from Anvil as a new app")
 	broken, isBroken := savedBroken(err)
 	if err != nil && !isBroken {
-		return nil, jsonapi.Status(409, folderError(base, err).Error())
+		return "", folderError(base, err)
 	}
 	// The app exists now, working or not, so the project is its.
+	bgrun.ReportTaskProgress(ctx, "committing")
 	p.Source, p.AppSlug = sourceApp, slug
-	T.saveProject(c.UDB, p)
-	if err := commitCheckout(base, c.User, "Installed as a new app"); err != nil {
+	T.saveProject(udb, p)
+	if err := commitCheckout(base, user, "Installed as a new app"); err != nil {
 		Log("[anvil] %s installed as a new app, but the commit failed: %v", slug, err)
 	}
 	if isBroken {
-		return map[string]any{"ok": true, "slug": slug, "broken": broken.Problem,
-			"message": "Installed: " + name + " is one of your apps now, at /apps/" + slug + "/, but it does not work yet: " + broken.Problem + ". Ask the assistant to fix it, then press Install. This project is its files from here on." + leftOutLine(base)}, nil
+		return "Installed: " + name + " is one of your apps now, at /apps/" + slug + "/, but it does not work yet: " + broken.Problem + ". Ask the assistant to fix it, then press Install. This project is its files from here on." + leftOutLine(base), broken
 	}
-	return map[string]any{"ok": true, "slug": slug,
-		"message": "Installed: " + name + " is one of your apps now, at /apps/" + slug + "/. This project is its files from here on: Preview shows your changes to you alone, and Install puts them live." + leftOutLine(base)}, nil
+	return "Installed: " + name + " is one of your apps now, at /apps/" + slug + "/. This project is its files from here on: Preview shows your changes to you alone, and Install puts them live." + leftOutLine(base), nil
 }
 
 // startAppTool starts a new app's folder at the top of a project that holds

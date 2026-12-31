@@ -49,7 +49,7 @@ func TestAnAppProjectWorksInTheAppsHistory(t *testing.T) {
 	orig, _ := os.ReadFile(page)
 	os.WriteFile(page, []byte(strings.Replace(string(orig), "<h1>Wx</h1>", "<h1>Weather</h1>", 1)), 0o644)
 
-	if w := serve("alice", "POST", "/api/project/"+id+"/install", "{}"); w.Code != 200 {
+	if w := installWait(t, serve, "alice", "/api/project/"+id+"/install"); w.Code != 200 {
 		t.Fatalf("install over Builder's change: %d %s", w.Code, w.Body.String())
 	}
 	now, _ := LoadAppSpec("alice", "wx")
@@ -70,7 +70,7 @@ func TestAnAppProjectWorksInTheAppsHistory(t *testing.T) {
 	orchestrate.CommitAppHistory("alice", "wx", "alice", "Builder", "Call it Forecast")
 	cur, _ := os.ReadFile(page)
 	os.WriteFile(page, []byte(strings.Replace(string(cur), "Weather</h1>", "Outlook</h1>", 1)), 0o644)
-	w := serve("alice", "POST", "/api/project/"+id+"/install", "{}")
+	w := installWait(t, serve, "alice", "/api/project/"+id+"/install")
 	if w.Code != 409 || !strings.Contains(w.Body.String(), "overlap in page.html") {
 		t.Fatalf("an overlapping install: %d %s", w.Code, w.Body.String())
 	}
@@ -114,7 +114,7 @@ func TestAnInstallLeavesTheCheckoutClean(t *testing.T) {
 	UserDB(T.DB, "alice").Get(projectTable, id, &p)
 	base, _ := p.baseDir()
 	os.WriteFile(filepath.Join(base, "NOTES.md"), []byte("Shows the weather.\n\nAsk for a city first.\n"), 0o644)
-	if w := serve("alice", "POST", "/api/project/"+id+"/install", "{}"); w.Code != 200 {
+	if w := installWait(t, serve, "alice", "/api/project/"+id+"/install"); w.Code != 200 {
 		t.Fatalf("install: %d %s", w.Code, w.Body.String())
 	}
 	if st, _ := runGit(base, "status", "--porcelain"); strings.TrimSpace(st) != "" {

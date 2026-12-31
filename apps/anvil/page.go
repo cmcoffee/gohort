@@ -897,7 +897,8 @@ func anvilHead(projects []Project, user string, isAdmin bool) *ui.Head {
 		ClientAction("anvil_permissions", anvilPermissionsJS).
 		ClientAction("anvil_notes", anvilNotesJS).
 		ClientAction("anvil_settings", anvilSettingsJS).
-		JS(anvilGitChipJS)
+		JS(anvilGitChipJS).
+		JS(anvilInstallJS)
 }
 
 // jsQuote renders a Go string as a JS string literal. Hand-rolled rather than

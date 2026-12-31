@@ -93,7 +93,7 @@ func TestHistoryGoesBackPastAnInstallThatDoesNotWork(t *testing.T) {
 	base, _ := p.baseDir()
 	before, _ := LoadAppSpec("alice", "wx")
 	os.WriteFile(filepath.Join(base, "data", "now.py"), []byte("raise SystemExit('the weather service is down')\n"), 0o644)
-	if w := serve("alice", "POST", "/api/project/"+id+"/install", "{}"); w.Code != 200 || !strings.Contains(w.Body.String(), `"broken"`) {
+	if w := installWait(t, serve, "alice", "/api/project/"+id+"/install"); w.Code != 200 || !strings.Contains(w.Body.String(), `"broken"`) {
 		t.Fatalf("the install that does not work: %d %s", w.Code, w.Body.String())
 	}
 

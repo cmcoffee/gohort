@@ -1411,42 +1411,65 @@ const anvilAppPreviewJS = `function(ctx) {
     });
 }`
 
-// anvilAppInstallJS puts the open app project's changes live.
-// anvilAppInstallNewJS installs a project holding an app's folder as a new
-// app, then reloads, so the bar is the app project's (Preview, Install).
-const anvilAppInstallNewJS = `function(ctx) {
-  var pid = window.anvilProject();
-  if (!pid) { anvilAlert('No project is selected.'); return; }
-  var btn = ctx.button, label = btn ? btn.textContent : '';
-  window.anvilConfirm("Install this project as a new app of yours? It goes through the checks every install does. From then on the project is the app's files: Preview and Install take the place of Commit and Publish.").then(function(ok) {
-    if (!ok) return;
-    if (btn) { btn.disabled = true; btn.textContent = 'Installing...'; }
-    window.anvilFetchJSON('api/project/' + encodeURIComponent(pid) + '/install_new', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'})
-      .then(function(d) {
-        Promise.resolve(anvilAlert(d.message || 'Installed.')).then(function() { location.reload(); });
-      })
-      .catch(function(err) {
-        if (btn) { btn.disabled = false; btn.textContent = label; }
-        anvilAlert('Not installed: ' + (err.message || err));
-      });
-  });
-}`
+// anvilAppInstallJS and anvilAppInstallNewJS open the Install dialog
+// (anvilInstallJS): putting an app project's changes live, or making a
+// project that holds an app's folder one of the person's apps.
+const anvilAppInstallJS = `function(ctx) { window.anvilInstallDialog(false); }`
+const anvilAppInstallNewJS = `function(ctx) { window.anvilInstallDialog(true); }`
 
-const anvilAppInstallJS = `function(ctx) {
+// anvilInstallJS is the Install dialog, and the page opening it again on
+// arrival while an install of the project runs.
+//
+// An install runs in the background (install_live.go): it outlives the page
+// that started it, and its button (uiRunButton) shows the spinner, the step
+// it is on and the seconds, from the press or from a page arriving mid-run,
+// then how it ended. After an install as a new app the project's bar is an
+// app's (Preview, Install), so the page reloads once the dialog closes.
+const anvilInstallJS = `
+window.anvilInstallDialog = function(newApp) {
   var pid = window.anvilProject();
   if (!pid) { anvilAlert('No project is selected.'); return; }
-  var btn = ctx.button, label = btn ? btn.textContent : '';
-  window.anvilConfirm('Install your changes? Everyone using the app gets them once its checks pass; a shared app may need an administrator to approve them first.').then(function(ok) {
-    if (!ok) return;
-    if (btn) { btn.disabled = true; btn.textContent = 'Installing...'; }
-    window.anvilFetchJSON('api/project/' + encodeURIComponent(pid) + '/install', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'})
-      .then(function(d) {
-        if (btn) { btn.disabled = false; btn.textContent = label; }
-        anvilAlert(d.message || 'Installed.');
-      })
-      .catch(function(err) {
-        if (btn) { btn.disabled = false; btn.textContent = label; }
-        anvilAlert('Not installed: ' + (err.message || err));
-      });
+  var base = 'api/project/' + encodeURIComponent(pid);
+  var source = 'anvil-install:' + pid;
+  var installedNew = false;
+  function heard(ev) {
+    if (!window.uiSourceHit(ev.detail && ev.detail.sources, source)) return;
+    if (window.anvilGitRefresh) window.anvilGitRefresh();
+    window.anvilFetchJSON(base + '/install').then(function(st) {
+      if (st && st.ok && st.new_app) installedNew = true;
+    }).catch(function() {});
+  }
+  window.addEventListener('ui-data-changed', heard);
+  var m = window.uiOpenModal({
+    title: newApp ? 'Install as a new app' : 'Install',
+    subtitle: window.anvilProjectName(), width: '560px',
+    onClose: function() {
+      window.removeEventListener('ui-data-changed', heard);
+      if (installedNew) location.reload();
+    },
   });
-}`
+  var what = document.createElement('p');
+  what.textContent = (newApp
+    ? 'This project becomes a new app of yours, through the checks every install runs. From then on the project is the app\u2019s files: Preview and Install take the place of Commit and Publish.'
+    : 'Your changes go live for everyone using the app once its checks pass; a shared app may need an administrator to approve them first.') +
+    ' The install runs in the background: you can leave this page, and coming back to the project shows how it is going.';
+  m.body.appendChild(what);
+  var rb = window.uiRunButton({label: newApp ? 'Install as a new app' : 'Install',
+    postTo: base + (newApp ? '/install_new' : '/install'), progressURL: base + '/install', invalidate: [source]});
+  rb.status.style.display = 'block';
+  rb.status.style.whiteSpace = 'pre-wrap';
+  m.body.appendChild(rb.status);
+  rb.btn.className += ' primary';
+  m.addAction(rb.btn);
+};
+
+// A page arriving while the project's install runs opens it again, where its
+// button rejoins it.
+setTimeout(function() {
+  var pid = window.anvilProject && window.anvilProject();
+  if (!pid) return;
+  window.anvilFetchJSON('api/project/' + encodeURIComponent(pid) + '/install').then(function(st) {
+    if (st && st.progress) window.anvilInstallDialog(!!st.new_app);
+  }).catch(function() {});
+}, 300);
+`

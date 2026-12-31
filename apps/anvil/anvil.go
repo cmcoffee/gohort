@@ -222,7 +222,9 @@ func (T *Anvil) Routes() {
 	}.Serve)
 	// One of your apps (app_project.go).
 	T.HandleFunc("/api/apps/open", jsonapi.Post(T.DB, T.handleOpenApp))
-	T.HandleFunc("/api/project/{id}/install", jsonapi.Post(T.DB, T.handleAppInstall))
+	// GET is how the install that is running, or the last one, went
+	// (install_live.go); POST starts one.
+	T.HandleFunc("/api/project/{id}/install", jsonapi.Methods{"GET": jsonapi.Get(T.DB, T.handleInstallState), "POST": jsonapi.Post(T.DB, T.handleAppInstall)}.Serve)
 	T.HandleFunc("/api/project/{id}/install_new", jsonapi.Post(T.DB, T.handleAppInstallNew))
 	T.HandleFunc("/api/project/{id}/preview", jsonapi.Post(T.DB, T.handleAppPreview))
 	T.HandleFunc("/api/shot/{id}", T.handleShot)

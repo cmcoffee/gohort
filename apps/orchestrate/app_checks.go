@@ -16,12 +16,14 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/agenthost"
 	"github.com/cmcoffee/gohort/core/appcheck"
 	"github.com/cmcoffee/gohort/core/appdraft"
+	"github.com/cmcoffee/gohort/core/bgrun"
 	"github.com/cmcoffee/gohort/tools/appscript"
 	"github.com/cmcoffee/snugforge/kvlite"
 
@@ -157,12 +159,33 @@ func appChecksArg(raw any) ([]appcheck.Check, error) {
 // page checks after them, one at a time on the one browser, all of them
 // inside appChecksBudget. Page checks drive the page as served, so they run
 // only when served is set: spec is the version serving now.
+// reportProgress says where the turn's work is, in a short line, to whoever
+// waits on it as background work (bgrun.ReportTaskProgress): an Anvil
+// install shows it beside its spinner. No-op otherwise.
+func (t *chatTurn) reportProgress(line string) {
+	if t != nil && t.ctx != nil {
+		bgrun.ReportTaskProgress(t.ctx, line)
+	}
+}
+
 func (t *chatTurn) runAppChecks(spec AppSpec, served ...bool) []appCheckResult {
 	pages := len(served) > 0 && served[0]
 	results := make([]appCheckResult, len(spec.Checks))
 	deadline := time.Now().Add(appChecksBudget)
 	slots := make(chan struct{}, appChecksAtOnce)
 	var wg sync.WaitGroup
+	// How far, for whoever waits on this as background work (an Anvil
+	// install): the script checks done of those run, then each page check.
+	scripts := 0
+	for _, c := range spec.Checks {
+		if !c.IsPage() && !c.IsAgent() {
+			scripts++
+		}
+	}
+	var finished atomic.Int32
+	if scripts > 0 {
+		t.reportProgress(fmt.Sprintf("running its checks: 0 of %d", scripts))
+	}
 	for i, c := range spec.Checks {
 		results[i] = appCheckResult{Name: c.Name, Page: c.IsPage()}
 		if c.IsPage() {
@@ -183,6 +206,7 @@ func (t *chatTurn) runAppChecks(spec AppSpec, served ...bool) []appCheckResult {
 				return
 			}
 			results[i] = t.runScriptCheck(spec, c)
+			t.reportProgress(fmt.Sprintf("running its checks: %d of %d", finished.Add(1), scripts))
 		}(i, c)
 	}
 	wg.Wait()
@@ -195,6 +219,7 @@ func (t *chatTurn) runAppChecks(spec AppSpec, served ...bool) []appCheckResult {
 				results[i].Why = fmt.Sprintf("not run: the checks' %s ran out", appChecksBudget)
 				continue
 			}
+			t.reportProgress("checking its page: " + c.Name)
 			results[i] = t.runPageCheck(spec, c)
 		}
 	}

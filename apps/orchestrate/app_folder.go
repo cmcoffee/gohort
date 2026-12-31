@@ -952,6 +952,9 @@ type folderPublish struct {
 // same create or update Builder's app_def runs, with every check and gate it
 // has, then the folder's assets. rel is how the folder is named in messages.
 func (t *chatTurn) publishAppFolder(abs, rel string, o folderPublish) (string, error) {
+	// Where it is, for whoever waits on it as background work (an Anvil
+	// install): no-op otherwise.
+	t.reportProgress("reading the app's files")
 	in, m, err := t.appFolderRead(abs, rel)
 	if err != nil {
 		return "", err
@@ -996,10 +999,12 @@ func (t *chatTurn) publishAppFolder(abs, rel string, o folderPublish) (string, e
 	if exists && strings.TrimSpace(stringArg(in, "notes")) == strings.TrimSpace(live.Notes) {
 		delete(in, "notes")
 	}
+	t.reportProgress("checking it and saving it")
 	out, err := t.appDefCreateOrUpdate(in, exists)
 	if err != nil {
 		return "", fmt.Errorf("%s not published: %w", rel, err)
 	}
+	t.reportProgress("saving what it owns")
 	// Then what it owns, changed as the folder says (app_owned.go). The app
 	// is saved by now, so a refusal here leaves it installed and says so.
 	// For a live app Builder changes, what it owns changes in the draft,

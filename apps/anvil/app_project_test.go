@@ -102,7 +102,7 @@ func TestInstallPutsTheWorkingCopyLive(t *testing.T) {
 	UserDB(T.DB, "alice").Get(projectTable, id, &p)
 	base, _ := p.baseDir()
 	os.WriteFile(filepath.Join(base, "data", "now.py"), []byte("print('{\"t\": 1}')"), 0o644)
-	if w := serve("alice", "POST", "/api/project/"+id+"/install", "{}"); w.Code != 200 {
+	if w := installWait(t, serve, "alice", "/api/project/"+id+"/install"); w.Code != 200 {
 		t.Fatalf("install: %d %s", w.Code, w.Body.String())
 	}
 	if live, _ := LoadAppSpec("alice", "wx"); live.DataSources[0].Script != "print('{\"t\": 1}')" {
@@ -116,7 +116,7 @@ func TestInstallPutsTheWorkingCopyLive(t *testing.T) {
 	if st, _ := runGit(base, "status", "--porcelain"); strings.TrimSpace(st) != "" {
 		t.Errorf("the checkout is not on the install's commit: %q", st)
 	}
-	if w := serve("root", "POST", "/api/project/"+id+"/install", "{}"); w.Code == 200 {
+	if w := installWait(t, serve, "root", "/api/project/"+id+"/install"); w.Code == 200 {
 		t.Error("somebody else installed alice's working copy")
 	}
 }
@@ -389,10 +389,10 @@ func TestAProjectHoldingAnAppInstallsAsANewApp(t *testing.T) {
 	if ctx := T.projectContext(p, base); !strings.Contains(ctx, "Install as a new app") || !strings.Contains(ctx, "window.app") {
 		t.Errorf("the assistant is not told the project holds an app:\n%s", ctx)
 	}
-	if w := serve("bob", "POST", "/api/project/"+p.ID+"/install_new", "{}"); w.Code == 200 {
+	if w := installWait(t, serve, "bob", "/api/project/"+p.ID+"/install_new"); w.Code == 200 {
 		t.Error("somebody else installed alice's project as an app")
 	}
-	if w := serve("alice", "POST", "/api/project/"+p.ID+"/install_new", "{}"); w.Code != 200 {
+	if w := installWait(t, serve, "alice", "/api/project/"+p.ID+"/install_new"); w.Code != 200 {
 		t.Fatalf("install: %d %s", w.Code, w.Body.String())
 	}
 	if live, ok := LoadAppSpec("alice", "pad"); !ok || live.Name != "Notes Pad" {
@@ -418,7 +418,7 @@ func TestAProjectHoldingAnAppInstallsAsANewApp(t *testing.T) {
 	}
 	// Now it installs as any app project does.
 	os.WriteFile(filepath.Join(base, "data", "now.py"), []byte("print('{\"t\": 2}')"), 0o644)
-	if w := serve("alice", "POST", "/api/project/"+p.ID+"/install", "{}"); w.Code != 200 {
+	if w := installWait(t, serve, "alice", "/api/project/"+p.ID+"/install"); w.Code != 200 {
 		t.Fatalf("a later install: %d %s", w.Code, w.Body.String())
 	}
 	if log, _ := runGit(base, "log", "--format=%s"); strings.TrimSpace(log) != "Installed\nStarted" {
@@ -427,7 +427,7 @@ func TestAProjectHoldingAnAppInstallsAsANewApp(t *testing.T) {
 
 	clash, _ := started("Weather Copy", "wx")
 	before, _ := LoadAppSpec("alice", "wx")
-	if w := serve("alice", "POST", "/api/project/"+clash.ID+"/install_new", "{}"); w.Code != 409 || !strings.Contains(w.Body.String(), "already have an app") {
+	if w := installWait(t, serve, "alice", "/api/project/"+clash.ID+"/install_new"); w.Code != 409 || !strings.Contains(w.Body.String(), "already have an app") {
 		t.Errorf("a folder naming an app alice has: %d %s", w.Code, w.Body.String())
 	}
 	if after, _ := LoadAppSpec("alice", "wx"); after.Name != before.Name || after.ChangeNote != before.ChangeNote {
@@ -448,11 +448,11 @@ func TestAProjectHoldingAnAppInstallsAsANewApp(t *testing.T) {
 	if g, ok := group(empty, "alice"); !ok || g != "Project" {
 		t.Errorf("a project with no app.json: offered %v, in %q", ok, g)
 	}
-	if w := serve("alice", "POST", "/api/project/"+empty.ID+"/install_new", "{}"); w.Code != 400 || !strings.Contains(w.Body.String(), "start_app") {
+	if w := installWait(t, serve, "alice", "/api/project/"+empty.ID+"/install_new"); w.Code != 400 || !strings.Contains(w.Body.String(), "start_app") {
 		t.Errorf("no app.json: %d %s", w.Code, w.Body.String())
 	}
 	os.WriteFile(filepath.Join(eb, "plain.app", "app.json"), []byte(`{"name":"Plain"}`), 0o644)
-	if w := serve("alice", "POST", "/api/project/"+empty.ID+"/install_new", "{}"); !strings.Contains(w.Body.String(), "plain.app/app.json") {
+	if w := installWait(t, serve, "alice", "/api/project/"+empty.ID+"/install_new"); !strings.Contains(w.Body.String(), "plain.app/app.json") {
 		t.Errorf("an app.json in a folder is not named: %d %s", w.Code, w.Body.String())
 	}
 	if _, ok := group(empty, "bob"); ok {
@@ -543,7 +543,7 @@ func TestABundleProjectIsPortedIntoANewApp(t *testing.T) {
 		t.Error("the assistant is not pointed at app_guide, or is still told to start the app")
 	}
 
-	w := serve("alice", "POST", "/api/project/"+p.ID+"/install_new", "{}")
+	w := installWait(t, serve, "alice", "/api/project/"+p.ID+"/install_new")
 	if w.Code != 200 {
 		t.Fatalf("install: %d %s", w.Code, w.Body.String())
 	}
@@ -628,7 +628,7 @@ func TestAnInstallThatLeavesTheAppBrokenSaysSo(t *testing.T) {
 	base, _ := p.baseDir()
 	os.WriteFile(filepath.Join(base, "data", "now.py"), []byte("raise SystemExit('the weather service is down')\n"), 0o644)
 
-	w := serve("alice", "POST", "/api/project/"+id+"/install", "{}")
+	w := installWait(t, serve, "alice", "/api/project/"+id+"/install")
 	var out map[string]any
 	json.Unmarshal(w.Body.Bytes(), &out)
 	if w.Code != 200 || out["broken"] == nil || !strings.Contains(fmt.Sprint(out["message"]), "does not work yet") {
@@ -699,7 +699,7 @@ func TestAnAdministratorsInstallKeepsASharedAppSharedOnlyWhenProved(t *testing.T
 			netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
 		}
 		os.WriteFile(filepath.Join(base, "data", "now.py"), []byte("print('{\"t\": 1}')"), 0o644)
-		w := serve("alice", "POST", "/api/project/"+id+"/install", "{}")
+		w := installWait(t, serve, "alice", "/api/project/"+id+"/install")
 		netgate.LoadAdminAllowedIPsFunc = prevIPs
 		if w.Code != 200 {
 			t.Fatalf("proved %v: install: %d %s", proved, w.Code, w.Body.String())

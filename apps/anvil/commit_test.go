@@ -115,7 +115,7 @@ func TestAnAppsInstallCommitsWithTheAssistantsMessage(t *testing.T) {
 	if _, err := note.Handler(context.Background(), map[string]any{"message": msg}); err != nil {
 		t.Fatal(err)
 	}
-	if w := serve("alice", "POST", "/api/project/"+id+"/install", "{}"); w.Code != 200 {
+	if w := installWait(t, serve, "alice", "/api/project/"+id+"/install"); w.Code != 200 {
 		t.Fatalf("install: %d %s", w.Code, w.Body.String())
 	}
 	if log, _ := runGit(base, "log", "-1", "--format=%B"); !strings.HasPrefix(strings.TrimSpace(log), msg) || !strings.Contains(log, "Co-Authored-By: Anvil") {

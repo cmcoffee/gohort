@@ -147,7 +147,9 @@ When the work is done:
   **Install** puts it live through the app's checks, and **History** lists
   every version the app went live as, what each changed, and a way back to
   it. **Install as a new app** makes a project holding `app.json` one of
-  your apps.
+  your apps. An install shows each step as it goes and runs in the
+  background: leave the page, and coming back to the project shows how it
+  is going, or how it went.
 
 ## Where to go next
 

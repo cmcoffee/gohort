@@ -14,6 +14,7 @@ import (
 	"github.com/cmcoffee/gohort/core/appcheck"
 	"github.com/cmcoffee/gohort/core/appdraft"
 	"github.com/cmcoffee/gohort/core/appstores"
+	"github.com/cmcoffee/gohort/core/bgrun"
 	"github.com/cmcoffee/gohort/core/recquery"
 	"github.com/cmcoffee/gohort/tools/appscript"
 )
@@ -365,6 +366,21 @@ func TestACheckSeedsSharedCollectionsAndNamesItsCaller(t *testing.T) {
 		if c != "maintainer-mo" {
 			t.Fatalf("a maintainer's check ran for %q, want them: %v", c, callers)
 		}
+	}
+	// Run as background work (an Anvil install), the checks say how far they
+	// are: none done, then all of them.
+	n := 0
+	for _, c := range spec.Checks {
+		if !c.IsPage() && !c.IsAgent() {
+			n++
+		}
+	}
+	var mu sync.Mutex
+	var said []string
+	other.ctx = bgrun.WithTaskProgress(context.Background(), func(line string) { mu.Lock(); said = append(said, line); mu.Unlock() })
+	other.runAppChecks(spec)
+	if got := strings.Join(said, " | "); n == 0 || !strings.HasPrefix(got, fmt.Sprintf("running its checks: 0 of %d", n)) || !strings.HasSuffix(got, fmt.Sprintf("running its checks: %d of %d", n, n)) {
+		t.Errorf("the checks did not say how far they were: %s", got)
 	}
 	stray := map[string]any{"name": "reads a collection the app lacks", "script": "mine",
 		"shared": map[string]any{"votes": []any{}}, "expect": []any{map[string]any{"path": "all", "equals": 0}}}
