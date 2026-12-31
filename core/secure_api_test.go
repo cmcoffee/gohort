@@ -2971,16 +2971,17 @@ func reachFixture(t *testing.T) *SecureAPI {
 }
 
 // Anybody's credential may name an address on this network; none may name a
-// cloud metadata address, a draft included; a record stored with the old
-// mark unset reaches it; and the no_auth path old api tools use has the
-// reach of a plain fetch: this network, but public addresses only on a turn
-// for a person outside gohort.
+// cloud metadata address, a draft included; the machine gohort runs on is
+// only an administrator's or the deployment's, at save and at the dial; a
+// record stored with the old mark unset reaches this network; and the no_auth
+// path old api tools use has the reach of a plain fetch: this network, but
+// public addresses only on a turn for a person outside gohort.
 func TestACredentialReachesThisNetworkButNeverMetadata(t *testing.T) {
 	s := reachFixture(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{}`)) }))
 	defer srv.Close()
 
-	for _, base := range []string{"http://127.0.0.1:8080", "https://10.0.0.5", "https://nas.local"} {
+	for _, base := range []string{"https://10.0.0.5", "https://nas.local"} {
 		if err := s.Save(SecureCredential{Name: "inside", Type: SecureCredBearer, BaseURL: base, Owner: "alice"}, "k"); err != nil {
 			t.Errorf("alice's credential at %s, though she is no administrator: %v", base, err)
 		}
@@ -2989,6 +2990,26 @@ func TestACredentialReachesThisNetworkButNeverMetadata(t *testing.T) {
 			t.Errorf("a draft at %s: %v", base, err)
 		}
 		s.DeleteUser("alice", "inside")
+	}
+	for _, base := range []string{"http://127.0.0.1:8080", "http://localhost:3000", "http://api.localhost", "http://[::1]:9000", "http://0.0.0.0", "HTTP://LOCALHOST./x"} {
+		if err := s.Save(SecureCredential{Name: "here", Type: SecureCredBearer, BaseURL: base, Owner: "alice"}, "k"); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+			t.Errorf("alice's credential on this machine at %s: %v", base, err)
+		}
+		if err := s.SaveAPIDraft(SecureCredential{Name: "here", Type: SecureCredBearer, BaseURL: base, Owner: "alice"}); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+			t.Errorf("alice's draft on this machine at %s: %v", base, err)
+		}
+		if err := s.Save(SecureCredential{Name: "here", Type: SecureCredBearer, BaseURL: base, Owner: "root"}, "k"); err != nil {
+			t.Errorf("an administrator's own credential at %s: %v", base, err)
+		}
+		if err := s.Save(SecureCredential{Name: "here", Type: SecureCredBearer, BaseURL: base}, "k"); err != nil {
+			t.Errorf("a deployment credential at %s: %v", base, err)
+		}
+		s.DeleteUser("root", "here")
+	}
+	for _, cover := range [][]string{{"http://127.0.0.1:9/x"}, {"https://example.com", "http://localhost/y"}} {
+		if err := s.Save(SecureCredential{Name: "cov", Type: SecureCredBearer, BaseURL: "https://example.com", AlsoCovers: cover, Owner: "alice"}, "k"); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+			t.Errorf("alice's credential also covering %v: %v", cover, err)
+		}
 	}
 	for _, base := range []string{"http://169.254.169.254", "http://[fd00:ec2::254]", "http://100.100.100.200"} {
 		if err := s.Save(SecureCredential{Name: "meta", Type: SecureCredBearer, BaseURL: base, Owner: "alice"}, "k"); err == nil || !strings.Contains(err.Error(), "metadata") {
@@ -3007,9 +3028,16 @@ func TestACredentialReachesThisNetworkButNeverMetadata(t *testing.T) {
 		Name, Type, BaseURL, Owner string
 		InternalReach              bool
 	}
-	s.db.Set(secureAPITable, credStoreKey("alice", "old"), oldCredential{Name: "old", Type: string(SecureCredNone), BaseURL: srv.URL, Owner: "alice"})
-	if _, err := s.DispatchToolCall(&ToolSession{Username: "alice"}, "old", srv.URL+"/x", "GET", ""); err != nil {
+	// The test server is on this machine, which stands in for this network
+	// for an administrator's; for alice's the dial refuses it, a record
+	// saved before the rule included.
+	s.db.Set(secureAPITable, credStoreKey("root", "old"), oldCredential{Name: "old", Type: string(SecureCredNone), BaseURL: srv.URL, Owner: "root"})
+	if _, err := s.DispatchToolCall(&ToolSession{Username: "root"}, "old", srv.URL+"/x", "GET", ""); err != nil {
 		t.Errorf("a credential stored before this cannot reach this network: %v", err)
+	}
+	s.db.Set(secureAPITable, credStoreKey("alice", "old"), oldCredential{Name: "old", Type: string(SecureCredNone), BaseURL: srv.URL, Owner: "alice"})
+	if _, err := s.DispatchToolCall(&ToolSession{Username: "alice"}, "old", srv.URL+"/x", "GET", ""); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+		t.Errorf("alice's credential stored before the rule reached this machine: %v", err)
 	}
 
 	https := strings.Replace(srv.URL, "http://", "https://", 1) + "/x"

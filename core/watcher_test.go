@@ -55,17 +55,17 @@ func TestProbeMonitorValueReadsWithoutArming(t *testing.T) {
 	}))
 	defer srv.Close()
 	ctx := context.Background()
-	v, fires, err := ProbeMonitorValue(ctx, srv.URL, "result.0.price", "", "<", "150")
+	v, fires, err := ProbeMonitorValue(ctx, "", srv.URL, "result.0.price", "", "<", "150")
 	if err != nil || v != "142.5" || !fires {
 		t.Errorf("below the line: %q %v %v", v, fires, err)
 	}
-	if _, fires, _ := ProbeMonitorValue(ctx, srv.URL, "result.0.price", "", ">", "150"); fires {
+	if _, fires, _ := ProbeMonitorValue(ctx, "", srv.URL, "result.0.price", "", ">", "150"); fires {
 		t.Error("fired on a comparison that does not hold")
 	}
-	if v, fires, err := ProbeMonitorValue(ctx, srv.URL, "result.0.price", "", "", ""); err != nil || fires || v != "142.5" {
+	if v, fires, err := ProbeMonitorValue(ctx, "", srv.URL, "result.0.price", "", "", ""); err != nil || fires || v != "142.5" {
 		t.Errorf("with no comparison it reads the value only: %q %v %v", v, fires, err)
 	}
-	if _, _, err := ProbeMonitorValue(ctx, srv.URL, "result.0.price", "", "<", "cheap"); err == nil {
+	if _, _, err := ProbeMonitorValue(ctx, "", srv.URL, "result.0.price", "", "<", "cheap"); err == nil {
 		t.Error("a value that cannot be compared was not said")
 	}
 	if len(ListEventMonitors(RootDB, "u")) != 0 {
@@ -100,7 +100,7 @@ func TestAPollMakesAListedReadThroughAKeyThatAsksBeforeWrites(t *testing.T) {
 func TestAProbeReachesThisNetwork(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`ok`)) }))
 	defer srv.Close()
-	if v, _, err := ProbeMonitorValue(context.Background(), srv.URL, "", "", "", ""); err != nil || v != "ok" {
+	if v, _, err := ProbeMonitorValue(context.Background(), "", srv.URL, "", "", "", ""); err != nil || v != "ok" {
 		t.Errorf("a probe on this network: %q %v", v, err)
 	}
 }

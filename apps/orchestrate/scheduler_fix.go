@@ -1161,7 +1161,7 @@ func scheduleAssistTestMonitor(ctx context.Context, user, agentID string, args m
 		if arg("url") == "" {
 			return "", fmt.Errorf("url is required")
 		}
-		val, fires, err := ProbeMonitorValue(ctx, arg("url"), arg("json_path"), arg("regex"), arg("compare_op"), arg("threshold"))
+		val, fires, err := ProbeMonitorValue(ctx, user, arg("url"), arg("json_path"), arg("regex"), arg("compare_op"), arg("threshold"))
 		if err != nil {
 			return "", fmt.Errorf("the check failed: %v", err)
 		}

@@ -119,7 +119,10 @@ func ProvedAdminIn(ctx context.Context, user string) bool {
 // a cloud metadata address is never dialled (sourcehooks.NetworkDialer), and
 // a turn for a person outside gohort (ToolSession.ForOutsideParty), like a
 // peer's request or an OAuth client's metadata, reaches public addresses
-// only: there the address is a stranger's to choose.
+// only: there the address is a stranger's to choose. A third holds for what a
+// person who is not an administrator sets up (their own MCP server,
+// credential or monitor): not the machine gohort runs on, whose loopback
+// holds services bound there for nobody else (sourcehooks.RecordDialer).
 
 // InternalReachResaveHint is the refusal's last words for a Servitor repo
 // saved before its administrator's mark existed, or moved without the proof:

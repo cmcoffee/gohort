@@ -307,13 +307,7 @@ func checkURL(s Server) error {
 // localhost, a name under .localhost, or a loopback or unspecified address.
 // A name that only resolves there is caught when it is dialled
 // (sourcehooks.RecordDialer); this says so when the server is saved.
-func thisMachineHost(raw string) bool {
-	h := strings.ToLower(strings.TrimSuffix(hostOf(raw), "."))
-	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
-		return true
-	}
-	return sourcehooks.ThisMachineIP(net.ParseIP(h))
-}
+func thisMachineHost(raw string) bool { return sourcehooks.ThisMachineHost(hostOf(raw)) }
 
 // hostOf is raw's host, "" when it does not parse.
 func hostOf(raw string) string {

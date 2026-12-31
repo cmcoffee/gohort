@@ -277,8 +277,19 @@ func ThisMachineIP(ip net.IP) bool {
 	return ip.IsLoopback() || ip.IsUnspecified()
 }
 
+// ThisMachineHost reports whether host, as written, names the machine gohort
+// runs on: localhost, a *.localhost name, or a loopback or unspecified
+// address. What it resolves to is the dial's to check (RecordDialer).
+func ThisMachineHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.Trim(strings.TrimSpace(host), "[]"), "."))
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	return ThisMachineIP(net.ParseIP(h))
+}
+
 // RecordDialer is NetworkDialer for an address someone who is not an
-// administrator chose (their own MCP server): anywhere on this network or the
+// administrator chose (their own MCP server, credential or monitor): anywhere on this network or the
 // internet but a cloud metadata address or this machine itself (loopback).
 // This machine is not "this network": its loopback holds gohort's own port and
 // services bound there because nothing else should reach them. Checked on the
@@ -297,7 +308,7 @@ func RecordDialer() *net.Dialer {
 				return fmt.Errorf("refusing to connect to the cloud metadata address %s", host)
 			}
 			if ThisMachineIP(ip) {
-				return fmt.Errorf("refusing to connect to %s: it is the machine gohort runs on, which only an administrator's server may reach", host)
+				return fmt.Errorf("refusing to connect to %s: it is the machine gohort runs on, which only what an administrator set up may reach", host)
 			}
 			return nil
 		},

@@ -78,7 +78,8 @@ Base URL is `tls://host:port` or `starttls://host:port` is a server, not a websi
 `connect:<name>` and calls `gohort.connect("<name>")`, which asks the run's relay for the
 connection (the credential named in a header, the run's relay token as the proxy password). gohort
 dials the server (anywhere on this network or the internet, never a cloud metadata address,
-checked on the address dialled), does the TLS with the certificate checked, and hands the tool
+and the machine gohort runs on only for a deployment's or an administrator's credential since
+0.9.1421, checked on the address dialled), does the TLS with the certificate checked, and hands the tool
 a socket it speaks the protocol over in plain text. On a
 `starttls://` server the tool says STARTTLS itself, reads the server's yes, and calls
 `gohort.starttls(sock)`; gohort then makes the handshake. Stand-ins are swapped in what the tool

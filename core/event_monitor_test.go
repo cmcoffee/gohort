@@ -863,6 +863,7 @@ func TestAFailingMonitorBacksOffInsteadOfPausing(t *testing.T) {
 	}))
 	defer srv.Close()
 	db := memDB(t)
+	monitorOwnerIsAdmin(t, db, "dale")
 	m := EventMonitor{
 		Name: "restarting-host", Owner: "dale", Kind: EventKindHTTP,
 		URL: "http://127.0.0.1:1/status", CompareOp: ">", Threshold: "10",
@@ -958,6 +959,7 @@ func TestAGoodCheckClearsTheFailureStreak(t *testing.T) {
 	defer RegisterEventWaker(nil)
 
 	db := memDB(t)
+	monitorOwnerIsAdmin(t, db, "dale")
 	m := EventMonitor{
 		Name: "flaky", Owner: "dale", Kind: EventKindHTTP,
 		URL: srv.URL, CompareOp: ">", Threshold: "10",
@@ -1100,6 +1102,7 @@ func TestAThresholdThatNeverRecoversSaysSoToo(t *testing.T) {
 	defer RegisterEventWaker(nil)
 
 	db := memDB(t)
+	monitorOwnerIsAdmin(t, db, "dale")
 	m := EventMonitor{Name: "over", Owner: "dale", Kind: EventKindHTTP, URL: srv.URL, CompareOp: ">", Threshold: "100"}
 	SaveEventMonitor(db, m)
 	for i := 0; i < 4; i++ {
@@ -1654,4 +1657,15 @@ func TestAWebhookTokenIsKeptApartAndEncrypted(t *testing.T) {
 	if db.Get(eventTokensTable, eventKey("bob", "old"), &tok) {
 		t.Error("a deleted monitor's token was left behind")
 	}
+}
+
+// monitorOwnerIsAdmin makes owner an administrator in db, for a test whose
+// monitor polls a test server: that server is on the machine gohort runs on,
+// which only an administrator's monitor reaches.
+func monitorOwnerIsAdmin(t *testing.T, db Database, owner string) {
+	t.Helper()
+	prev := AuthDB
+	AuthDB = func() Database { return db }
+	t.Cleanup(func() { AuthDB = prev })
+	AuthSetUser(db, owner, "pw", true)
 }

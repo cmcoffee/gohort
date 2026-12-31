@@ -465,7 +465,7 @@ func evaluateGate(ctx context.Context, db Database, t ScheduledTrigger) (fire bo
 
 	case GateRule:
 		if t.RuleMode == RuleHTTP {
-			val, err := fetchExtractURL(ctx, t.URL, t.JSONPath, t.Regex)
+			val, err := fetchExtractURL(ctx, t.Owner, t.URL, t.JSONPath, t.Regex)
 			if err != nil {
 				Log("[trigger] rule(http) %s/%s fetch failed: %v", t.Owner, t.Name, err)
 				return false, ""

@@ -26,4 +26,4 @@ A scheduled run reports in the agent's **Cortex**, its home thread at the top of
 
 ## Waiting for a change
 
-An agent can also watch something and wake only when it changes, such as a status page or a number crossing a line. Ask for it the same way: "tell me when the status page stops saying degraded".
+An agent can also watch something and wake only when it changes, such as a status page or a number crossing a line. Ask for it the same way: "tell me when the status page stops saying degraded". A watched address can be on the internet or on your network, but not the machine gohort itself runs on (localhost, 127.0.0.1) unless an administrator sets it up: use the machine's address on your network instead.

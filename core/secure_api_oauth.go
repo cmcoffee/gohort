@@ -585,6 +585,9 @@ func (s *SecureAPI) SaveAPIDraft(c SecureCredential) error {
 	if err := s.metadataRefusal(c); err != nil {
 		return err
 	}
+	if err := thisMachineRefusal(c); err != nil {
+		return err
+	}
 	switch c.Type {
 	case SecureCredBearer, SecureCredBasicAuth, SecureCredAWS:
 	case SecureCredHeader, SecureCredQuery:

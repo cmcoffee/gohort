@@ -2274,29 +2274,37 @@ func punctuationOnlyLine(t string) bool {
 // 1 MiB and the request times out at 20s.
 //
 // It may point anywhere on this network or the internet but a cloud
-// metadata address (core/sharing.go).
+// metadata address (core/sharing.go), and the machine gohort runs on only
+// when its owner is an administrator.
 func fetchAndExtract(ctx context.Context, m EventMonitor) (string, error) {
-	return fetchExtractURL(ctx, m.URL, m.JSONPath, m.Regex)
+	return fetchExtractURL(ctx, m.Owner, m.URL, m.JSONPath, m.Regex)
 }
 
-// monitorClient is the client a poll goes through: anywhere on this network
-// or the internet but a cloud metadata address, checked on the address
-// actually dialled.
-func monitorClient() *http.Client {
-	return &http.Client{Timeout: 20 * time.Second, Transport: sourcehooks.StripForwarding(sourcehooks.NetworkTransport())}
+// monitorClient is the client owner's poll goes through: anywhere on this
+// network or the internet but a cloud metadata address, and not the machine
+// gohort runs on unless owner is an administrator, checked on the address
+// actually dialled. A poll's value goes back to its owner, so one on this
+// machine would read services bound there for nobody else.
+func monitorClient(owner string) *http.Client {
+	tr := sourcehooks.RecordTransport()
+	if ownerReachesThisMachine(owner) {
+		tr = sourcehooks.NetworkTransport()
+	}
+	return &http.Client{Timeout: 20 * time.Second, Transport: sourcehooks.StripForwarding(tr)}
 }
 
 // fetchExtractURL GETs url and pulls out the value to compare, via jsonPath,
 // then regex, else the whole (trimmed) body. Body is capped at 1 MiB and the
 // request times out at 20s. Decoupled from any record type so both the event
-// monitor and the unified trigger engine share it.
-func fetchExtractURL(ctx context.Context, url, jsonPath, regex string) (string, error) {
+// monitor and the unified trigger engine share it. owner is whose it is,
+// which decides its reach (monitorClient).
+func fetchExtractURL(ctx context.Context, owner, url, jsonPath, regex string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("User-Agent", "gohort-operator-monitor")
-	client := monitorClient()
+	client := monitorClient(owner)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err

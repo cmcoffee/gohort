@@ -527,14 +527,19 @@ const (
 )
 
 // credConnDial opens a connection's TCP leg, public addresses only unless the
-// credential may reach internal ones. credConnRoots are the certificates a
-// connection's TLS trusts (nil: the system's). Variables for tests.
+// credential may reach internal ones, and the machine gohort runs on only when
+// it may reach that too (an administrator's). credConnRoots are the
+// certificates a connection's TLS trusts (nil: the system's). Variables for
+// tests.
 var (
-	credConnDial = func(ctx context.Context, addr string, public bool) (net.Conn, error) {
-		if public {
+	credConnDial = func(ctx context.Context, addr string, public, thisMachine bool) (net.Conn, error) {
+		switch {
+		case public:
 			return sourcehooks.PublicDialer().DialContext(ctx, "tcp", addr)
+		case thisMachine:
+			return sourcehooks.NetworkDialer().DialContext(ctx, "tcp", addr)
 		}
-		return sourcehooks.NetworkDialer().DialContext(ctx, "tcp", addr)
+		return sourcehooks.RecordDialer().DialContext(ctx, "tcp", addr)
 	}
 	credConnRoots *x509.CertPool
 )
@@ -1083,7 +1088,7 @@ func (h *SandboxHook) relayCredential(conn net.Conn, br *bufio.Reader, req *http
 	ctx, cancel := context.WithTimeout(baseCtx, relayTunnelMax)
 	defer cancel()
 	dctx, dcancel := context.WithTimeout(ctx, credConnHandshake)
-	raw, err := credConnDial(dctx, addr, !sec.reachesInternal(cred))
+	raw, err := credConnDial(dctx, addr, !sec.reachesInternal(cred), ownerReachesThisMachine(cred.Owner))
 	dcancel()
 	if err != nil {
 		Log("[hook/connect] %q: could not reach %s: %v", cred.Name, addr, err)

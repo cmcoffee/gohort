@@ -678,6 +678,9 @@ func (s *SecureAPI) checkConfig(c *SecureCredential, secret string) error {
 	if err := s.metadataRefusal(*c); err != nil {
 		return err
 	}
+	if err := thisMachineRefusal(*c); err != nil {
+		return err
+	}
 	switch c.Type {
 	case SecureCredBearer, SecureCredHeader, SecureCredQuery, SecureCredBasicAuth, SecureCredNone:
 	case SecureCredFields:
@@ -2926,6 +2929,34 @@ func (s *SecureAPI) reachesInternal(c SecureCredential) bool {
 // address, which hands out this machine's own credentials: said when it is
 // set up, rather than on its first call.
 func (s *SecureAPI) metadataRefusal(c SecureCredential) error {
+	for _, h := range credentialHosts(c) {
+		if ip := net.ParseIP(h); ip != nil && sourcehooks.MetadataIP(ip) {
+			return fmt.Errorf("a credential cannot reach %s: it is a cloud metadata address, which hands out this machine's own credentials", h)
+		}
+	}
+	return nil
+}
+
+// thisMachineRefusal refuses saving a credential of somebody who is not an
+// administrator that names the machine gohort runs on: its loopback holds
+// gohort's own port and services bound there so that nothing else reaches
+// them. Said when it is set up; the dial checks what a name resolves to.
+func thisMachineRefusal(c SecureCredential) error {
+	if ownerReachesThisMachine(c.Owner) {
+		return nil
+	}
+	for _, h := range credentialHosts(c) {
+		if sourcehooks.ThisMachineHost(h) {
+			return fmt.Errorf("a credential of yours cannot reach %s, the machine gohort runs on: only an administrator's may. Use its address on this network, or ask an administrator to add it", h)
+		}
+	}
+	return nil
+}
+
+// credentialHosts are the hosts a credential names: its address, the pattern
+// it is allowed on, and what it also covers.
+func credentialHosts(c SecureCredential) []string {
+	var out []string
 	for _, u := range append([]string{c.BaseURL, c.AllowedURLPattern}, c.AlsoCovers...) {
 		if u = strings.TrimSpace(u); u == "" {
 			continue
@@ -2935,13 +2966,18 @@ func (s *SecureAPI) metadataRefusal(c SecureCredential) error {
 			// checked as a web address on it would be.
 			u = "https://" + u[strings.Index(u, "://")+3:]
 		}
-		if pu, err := url.Parse(strings.ReplaceAll(u, "*", "x")); err == nil {
-			if ip := net.ParseIP(pu.Hostname()); ip != nil && sourcehooks.MetadataIP(ip) {
-				return fmt.Errorf("a credential cannot reach %s: it is a cloud metadata address, which hands out this machine's own credentials", pu.Hostname())
-			}
+		if pu, err := url.Parse(strings.ReplaceAll(u, "*", "x")); err == nil && pu.Hostname() != "" {
+			out = append(out, pu.Hostname())
 		}
 	}
-	return nil
+	return out
+}
+
+// ownerReachesThisMachine reports whether what owner set up may reach the
+// machine gohort runs on: the deployment's own (no owner) or an
+// administrator's.
+func ownerReachesThisMachine(owner string) bool {
+	return owner == "" || UserIsAdmin(owner)
 }
 
 // callerMayDispatch is WHO may spend this key, asked where every path meets.
@@ -3713,9 +3749,12 @@ func (ac *apiCall) client() bool {
 			return ac.exit("", fmt.Errorf("%w: on a turn for a person outside gohort, credential %q reaches public addresses only", err, c.Name))
 		}
 		ac.httpClient.Transport = NewPublicHTTPClient().Transport
-	} else {
+	} else if ownerReachesThisMachine(c.Owner) {
 		// Anywhere on this network or the internet but a metadata address.
 		ac.httpClient.Transport = sourcehooks.StripForwarding(sourcehooks.NetworkTransport())
+	} else {
+		// Somebody's own: the same, but not the machine gohort runs on.
+		ac.httpClient.Transport = sourcehooks.StripForwarding(sourcehooks.RecordTransport())
 	}
 	if c.InsecureSkipTLS {
 		// Per-credential opt-out of cert verification (self-signed / IP-addressed

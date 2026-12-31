@@ -85,14 +85,35 @@ func reachUsers(t *testing.T, db Database) {
 }
 
 // A monitor's poll reaches this network, whoever owns it, and never dials a
-// cloud metadata address.
+// cloud metadata address. The machine gohort runs on is an administrator's to
+// poll: the test server is on it, so it stands in for this network for boss,
+// and dana's poll and probe are refused it.
 func TestAMonitorReachesThisNetworkButNeverMetadata(t *testing.T) {
+	db := memDB(t)
+	reachUsers(t, db)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`up`)) }))
 	defer srv.Close()
-	if v, err := fetchAndExtract(context.Background(), EventMonitor{Owner: "dana", URL: srv.URL}); err != nil || v != "up" {
+	if v, err := fetchAndExtract(context.Background(), EventMonitor{Owner: "boss", URL: srv.URL}); err != nil || v != "up" {
 		t.Errorf("a monitor on this network: %q %v", v, err)
 	}
-	tr := sourcehooks.BaseTransport(monitorClient().Transport)
+	if v, err := fetchAndExtract(context.Background(), EventMonitor{Owner: "dana", URL: srv.URL}); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+		t.Errorf("dana's monitor reached this machine: %q %v", v, err)
+	}
+	if v, _, err := ProbeMonitorValue(context.Background(), "dana", srv.URL, "", "", "", ""); err == nil {
+		t.Errorf("dana's probe reached this machine: %q", v)
+	}
+	rule := ScheduledTrigger{Name: "up", Gate: GateRule, RuleMode: RuleHTTP, URL: srv.URL, CompareOp: "==", Threshold: "up"}
+	rule.Owner = "boss"
+	SaveScheduledTrigger(db, rule)
+	if fire, _ := evaluateGate(context.Background(), db, rule); !fire {
+		t.Error("an administrator's HTTP rule on this network did not read it")
+	}
+	rule.Owner = "dana"
+	SaveScheduledTrigger(db, rule)
+	if fire, _ := evaluateGate(context.Background(), db, rule); fire {
+		t.Error("dana's HTTP rule read this machine")
+	}
+	tr := sourcehooks.BaseTransport(monitorClient("dana").Transport)
 	ok := tr != nil
 	if !ok || tr.DialContext == nil {
 		t.Fatal("a poll dials with no check")

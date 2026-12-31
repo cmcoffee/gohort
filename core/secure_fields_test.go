@@ -25,6 +25,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 // mailCred is a deployment field credential for srv: a plain server and
@@ -571,7 +573,7 @@ func connectionFixture(t *testing.T, mode string, ls *lineServer, pool *x509.Cer
 	secureAPITestStore(t)
 	prevRoots, prevDial := credConnRoots, credConnDial
 	credConnRoots = pool
-	credConnDial = func(ctx context.Context, addr string, public bool) (net.Conn, error) {
+	credConnDial = func(ctx context.Context, addr string, public, _ bool) (net.Conn, error) {
 		var d net.Dialer
 		return d.DialContext(ctx, "tcp", addr)
 	}
@@ -865,13 +867,16 @@ func TestAConnectionCredentialsAddressIsOneServer(t *testing.T) {
 	if err := s.Save(SecureCredential{Name: "b", Type: SecureCredBearer, BaseURL: "tls://mail.example.org:993"}, "k"); err == nil {
 		t.Error("a bearer key took a connection address")
 	}
-	// A person's own: a public server saves, one on this network too, a
-	// metadata address does not.
+	// A person's own: a public server saves, one on this network too, the
+	// machine gohort runs on and a metadata address do not.
 	if err := s.Save(SecureCredential{Name: "p", Owner: "pat", Type: SecureCredFields, BaseURL: "tls://mail.example.org:993", Fields: f}, `{"password":"secret-1"}`); err != nil {
 		t.Errorf("a person's connection to a public server: %v", err)
 	}
-	if err := s.Save(SecureCredential{Name: "q", Owner: "pat", Type: SecureCredFields, BaseURL: "tls://127.0.0.1:993", Fields: f}, `{"password":"secret-1"}`); err != nil {
+	if err := s.Save(SecureCredential{Name: "q", Owner: "pat", Type: SecureCredFields, BaseURL: "tls://10.0.0.5:993", Fields: f}, `{"password":"secret-1"}`); err != nil {
 		t.Errorf("a person's connection to an address on this network: %v", err)
+	}
+	if err := s.Save(SecureCredential{Name: "q1", Owner: "pat", Type: SecureCredFields, BaseURL: "starttls://127.0.0.1:587", Fields: f}, `{"password":"secret-1"}`); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+		t.Errorf("a person's connection to the machine gohort runs on: %v", err)
 	}
 	if err := s.Save(SecureCredential{Name: "q2", Owner: "pat", Type: SecureCredFields, BaseURL: "tls://169.254.169.254:993", Fields: f}, `{"password":"secret-1"}`); err == nil {
 		t.Error("a person's connection to a metadata address saved")
@@ -1233,5 +1238,51 @@ s.close()
 	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "greeting * OK ready") {
 		t.Fatalf("python connect: %v\n%s", err, out)
+	}
+}
+
+// A connection dials the machine gohort runs on only for a deployment's or an
+// administrator's credential: one of somebody else's is refused it at the
+// dial, a record saved while its owner was an administrator included.
+func TestAConnectionReachesThisMachineOnlyForAnAdministrators(t *testing.T) {
+	if _, err := credConnDial(context.Background(), "127.0.0.1:9", false, false); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+		t.Errorf("a person's connection dialled this machine: %v", err)
+	}
+	ls, pool := newLineServer(t, false)
+	h, _ := connectionFixture(t, "tls", ls, pool)
+	var reach []bool
+	inner := credConnDial
+	credConnDial = func(ctx context.Context, addr string, public, thisMachine bool) (net.Conn, error) {
+		reach = append(reach, thisMachine)
+		return inner(ctx, addr, public, thisMachine)
+	}
+	dial := func() {
+		t.Helper()
+		code, _, c, _ := dialCredential(t, h, "mail", h.RelayToken)
+		if c != nil {
+			c.Close()
+		}
+		if code != 200 {
+			t.Fatalf("connect: %d", code)
+		}
+	}
+	dial()
+
+	adb := &DBase{Store: kvlite.MemStore()}
+	AuthSetUser(adb, "pat", "pw", true)
+	prev := AuthDB
+	AuthDB = func() Database { return adb }
+	t.Cleanup(func() { AuthDB = prev })
+	Secure().Delete("mail")
+	own := SecureCredential{Name: "mail", Owner: "pat", Type: SecureCredFields, BaseURL: "tls://" + ls.addr, Fields: []CredField{
+		{Name: "username", Value: "pat"}, {Name: "password", Secret: true}}}
+	if err := Secure().Save(own, `{"password":"`+mailPassword+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	dial()
+	AuthSetUser(adb, "pat", "", false)
+	dial()
+	if len(reach) != 3 || !reach[0] || !reach[1] || reach[2] {
+		t.Errorf("this machine reached by the deployment's, an administrator's, then a person's: %v, want [true true false]", reach)
 	}
 }

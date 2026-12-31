@@ -155,8 +155,9 @@ func HashWatcherBody(s string) string { return sha256Sum(s) }
 // (the same reach, extraction and comparison) and reports the value and
 // whether it would fire now, without saving, arming or firing anything: what
 // a person or an assistant setting one up checks before relying on it.
-func ProbeMonitorValue(ctx context.Context, url, jsonPath, regex, op, threshold string) (value string, fires bool, err error) {
-	value, err = fetchExtractURL(ctx, url, jsonPath, regex)
+// owner is whose monitor it would be, which decides its reach.
+func ProbeMonitorValue(ctx context.Context, owner, url, jsonPath, regex, op, threshold string) (value string, fires bool, err error) {
+	value, err = fetchExtractURL(ctx, owner, url, jsonPath, regex)
 	if err != nil || strings.TrimSpace(op) == "" {
 		return value, false, err
 	}

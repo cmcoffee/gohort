@@ -525,14 +525,20 @@ func TestTestMonitorOnlyReads(t *testing.T) {
 	}
 }
 
-// The schedule assistant's test_monitor probes with a monitor's reach: this
-// network included, whoever asks.
+// The schedule assistant's test_monitor probes with the monitor's reach, as
+// the person asking would own it: this network, and the machine gohort runs
+// on only for an administrator. The test server is on that machine, so it
+// stands in for this network for the administrator.
 func TestTheAssistantsProbeReachesThisNetwork(t *testing.T) {
-	depStores(t, "u")
+	root := depStores(t, "u")
+	AuthSetUser(root, "boss", "pw", true)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }))
 	defer srv.Close()
 	args := map[string]any{"watch": "http_poll", "url": srv.URL, "compare_op": "==", "threshold": "ok"}
-	if out, err := scheduleAssistTestMonitorTool("u", "a").Handler(context.Background(), args); err != nil || !strings.Contains(out, "ok") {
+	if out, err := scheduleAssistTestMonitorTool("boss", "a").Handler(context.Background(), args); err != nil || !strings.Contains(out, "ok") {
 		t.Errorf("a probe on this network: %q %v", out, err)
+	}
+	if out, err := scheduleAssistTestMonitorTool("u", "a").Handler(context.Background(), args); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+		t.Errorf("a person's probe reached the machine gohort runs on: %q %v", out, err)
 	}
 }
