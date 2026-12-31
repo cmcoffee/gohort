@@ -18,13 +18,16 @@ package anvil
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/cmcoffee/gohort/apps/orchestrate"
+	. "github.com/cmcoffee/gohort/core"
 )
 
 // anvilVia is how the app's history names Anvil as what made a change
@@ -181,5 +184,89 @@ func settleOnAppHistory(ctx context.Context, user, slug, base string) error {
 	if _, err := runGit(base, "reset", "-q", appHistoryRef); err != nil {
 		return err
 	}
+	takeCommittedForm(ctx, base)
 	return markCheckoutLive(user, slug, base)
+}
+
+// takeCommittedForm gives each file in base that differs from its last
+// commit only in form the commit's version. The app's history writes the
+// files from the app as installed, in its own form: checks.json as the app
+// holds its checks (its keys, no empty fields, < > & escaped), NOTES.md
+// trimmed. So a checkout that installed cleanly still showed them changed,
+// and the next commit carried a change that was not one. A file that says
+// more than the commit (a field the app does not keep) is left, and shows.
+func takeCommittedForm(ctx context.Context, base string) {
+	names, err := gitOut(ctx, base, "", "diff", "--name-only", "-z", "HEAD", "--")
+	if err != nil {
+		return
+	}
+	for _, rel := range strings.Split(string(names), "\x00") {
+		if rel == "" {
+			continue
+		}
+		committed, err := gitOut(ctx, base, "", "show", "HEAD:"+rel)
+		if err != nil {
+			continue
+		}
+		now, err := os.ReadFile(filepath.Join(base, filepath.FromSlash(rel)))
+		if err != nil || !sameInForm(committed, now) {
+			continue
+		}
+		if _, err := runGit(base, "checkout", "HEAD", "--", rel); err != nil {
+			Log("[anvil] %s: %s could not take the installed form: %v", base, rel, err)
+		}
+	}
+}
+
+// sameInForm reports whether a and b say the same thing: as JSON, the same
+// values once empty ones are dropped on both sides (what a field left out
+// when empty loses); as anything else, the same text but for the space
+// around it.
+func sameInForm(a, b []byte) bool {
+	var ja, jb any
+	if json.Unmarshal(a, &ja) == nil && json.Unmarshal(b, &jb) == nil {
+		return reflect.DeepEqual(pruneEmpty(ja), pruneEmpty(jb))
+	}
+	return strings.TrimSpace(string(a)) == strings.TrimSpace(string(b))
+}
+
+// pruneEmpty is v without the values a JSON field left out when empty drops:
+// null, false, 0, "", [] and {}, at any depth. An empty list inside a list
+// keeps its place.
+func pruneEmpty(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := map[string]any{}
+		for k, e := range x {
+			if e = pruneEmpty(e); !isEmptyJSON(e) {
+				out[k] = e
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = pruneEmpty(e)
+		}
+		return out
+	}
+	return v
+}
+
+func isEmptyJSON(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return true
+	case bool:
+		return !x
+	case float64:
+		return x == 0
+	case string:
+		return x == ""
+	case []any:
+		return len(x) == 0
+	case map[string]any:
+		return len(x) == 0
+	}
+	return false
 }

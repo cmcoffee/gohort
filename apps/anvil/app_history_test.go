@@ -1,6 +1,7 @@
 package anvil
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/cmcoffee/gohort/apps/orchestrate"
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/appcheck"
 )
 
 // An app project works in the app's own history: opening the app clones it;
@@ -98,4 +100,53 @@ func withPageHTML(s AppSpec, html string) json.RawMessage {
 	secs[0]["html"] = html
 	b, _ := json.Marshal(secs)
 	return b
+}
+
+// An install leaves the checkout on the install's commit with nothing
+// changed: the history writes the app's files in its own form (NOTES.md
+// trimmed, checks.json as the app holds it), and a file that says the same
+// thing as that commit takes its form. One that says more keeps showing as
+// changed.
+func TestAnInstallLeavesTheCheckoutClean(t *testing.T) {
+	T, serve := appProjectWorld(t)
+	id := openWx(t, serve)
+	var p Project
+	UserDB(T.DB, "alice").Get(projectTable, id, &p)
+	base, _ := p.baseDir()
+	os.WriteFile(filepath.Join(base, "NOTES.md"), []byte("Shows the weather.\n\nAsk for a city first.\n"), 0o644)
+	if w := serve("alice", "POST", "/api/project/"+id+"/install", "{}"); w.Code != 200 {
+		t.Fatalf("install: %d %s", w.Code, w.Body.String())
+	}
+	if st, _ := runGit(base, "status", "--porcelain"); strings.TrimSpace(st) != "" {
+		t.Errorf("the install left changes: %q", st)
+	}
+	if live, _ := LoadAppSpec("alice", "wx"); !strings.Contains(live.Notes, "Ask for a city first.") {
+		t.Errorf("the notes were not installed: %q", live.Notes)
+	}
+}
+
+// checks.json as an assistant wrote it (its key order, an empty field, a
+// plain >) says the same as the app's history writes it, and takes that
+// form; one with a field the app does not keep says more, and is left.
+func TestACheckoutTakesTheInstalledFormOnlyWhereItSaysTheSame(t *testing.T) {
+	base := t.TempDir()
+	initRepo(t, base)
+	checks := []appcheck.Check{{Name: "a > b", Script: "now", Expect: []appcheck.Expect{{Path: "t", Equals: 5.0}}}}
+	b, _ := json.MarshalIndent(checks, "", "  ")
+	os.WriteFile(filepath.Join(base, "checks.json"), append(b, '\n'), 0o644)
+	os.WriteFile(filepath.Join(base, "other.json"), []byte(`{"name": "x"}`), 0o644)
+	os.WriteFile(filepath.Join(base, "NOTES.md"), []byte("Notes"), 0o644)
+	commitAll(t, base, "installed")
+	installed, _ := os.ReadFile(filepath.Join(base, "checks.json"))
+	if !strings.Contains(string(installed), `\u003e`) {
+		t.Fatalf("the history's form escapes >, which is what this case is about: %s", installed)
+	}
+
+	os.WriteFile(filepath.Join(base, "checks.json"), []byte(`[{"script":"now","name":"a > b","records":[],"expect":[{"equals":5,"path":"t"}]}]`), 0o644)
+	os.WriteFile(filepath.Join(base, "other.json"), []byte(`{"name": "x", "kept_by_nothing": true}`), 0o644)
+	os.WriteFile(filepath.Join(base, "NOTES.md"), []byte("Notes\n"), 0o644)
+	takeCommittedForm(context.Background(), base)
+	if st, _ := runGit(base, "status", "--porcelain"); strings.TrimSpace(st) != "M other.json" {
+		t.Errorf("want only the file that says more left changed: %q", st)
+	}
 }
