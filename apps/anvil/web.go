@@ -951,6 +951,7 @@ func (T *Anvil) turnFor(agent agenthost.Agent, udb Database, user string, isAdmi
 		project:   p,
 		base:      base,
 		sessionID: sessionID,
+		turnStart: time.Now().UTC(),
 		readOnly:  !writeAllowed(p, user, isAdmin),
 		planning:  planning,
 		deps:      deps,

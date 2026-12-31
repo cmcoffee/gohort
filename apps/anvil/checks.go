@@ -85,10 +85,13 @@ func (c *toolCtx) forAssistant(stages []checkrun.Stage) (run, held []checkrun.St
 	return run, held
 }
 
-// doStage runs one stage.
-func (c *toolCtx) doStage(ctx context.Context, s checkrun.Stage) (bool, string) {
-	if s.Kind == checkrun.KindAction {
+// doStage runs one stage for moment.
+func (c *toolCtx) doStage(ctx context.Context, s checkrun.Stage, moment string) checkrun.Outcome {
+	switch s.Kind {
+	case checkrun.KindAction:
 		return c.doActionStage(ctx, s)
+	case checkrun.KindReview:
+		return c.doReviewStage(ctx, s, moment)
 	}
 	limit := s.Timeout(checkTimeout)
 	res := c.sandboxed(ctx, s.Command, limit)
@@ -99,26 +102,26 @@ func (c *toolCtx) doStage(ctx context.Context, s checkrun.Stage) (bool, string) 
 	if res.TimedOut {
 		out = strings.TrimSpace(fmt.Sprintf("Did not finish within %s.\n%s", limit, out))
 	}
-	return res.Err == nil && !res.TimedOut, out
+	return checkrun.Outcome{OK: res.Err == nil && !res.TimedOut, Output: out}
 }
 
 // doActionStage runs the project command a stage names, with its gate.
-func (c *toolCtx) doActionStage(ctx context.Context, s checkrun.Stage) (bool, string) {
+func (c *toolCtx) doActionStage(ctx context.Context, s checkrun.Stage) checkrun.Outcome {
 	if !actionsAllowed(c.project, c.user, c.isAdmin) {
-		return false, "This check runs one of the project's commands on the host, which only an administrator who may run them can do."
+		return checkrun.Outcome{Output: "This check runs one of the project's commands on the host, which only an administrator who may run them can do."}
 	}
 	a, ok := c.project.findAction(s.ActionID)
 	if !ok {
-		return false, fmt.Sprintf("This check runs a command the project no longer has (%s). Fix the project's checks.", s.ActionID)
+		return checkrun.Outcome{Output: fmt.Sprintf("This check runs a command the project no longer has (%s). Fix the project's checks.", s.ActionID)}
 	}
 	if a.Detached {
-		return false, fmt.Sprintf("%s runs detached, so it has no result for a check to read.", a.Label)
+		return checkrun.Outcome{Output: fmt.Sprintf("%s runs detached, so it has no result for a check to read.", a.Label)}
 	}
 	if s.TimeoutSec > 0 {
 		a.TimeoutSec = s.TimeoutSec
 	}
 	res := c.project.runAction(ctx, c.base, a)
-	return res.OK, tailOutput(res.Output, maxCheckOutput)
+	return checkrun.Outcome{OK: res.OK, Output: tailOutput(res.Output, maxCheckOutput)}
 }
 
 // runStages runs stages for moment, drawing the run in the conversation as
@@ -133,11 +136,12 @@ func (c *toolCtx) runStages(ctx context.Context, stages []checkrun.Stage, moment
 	title := c.runTitle(stages)
 	// One run at a time per project (checks_live.go): a second waits, and
 	// Stop from the page ends this one at the stage running.
+	do := func(ctx context.Context, s checkrun.Stage) checkrun.Outcome { return c.doStage(ctx, s, moment) }
 	runCtx, lr, err := liveChecks.begin(ctx, c.project.ID)
 	if err != nil {
-		return checkrun.Execute(ctx, stages, moment, c.doStage, nil)
+		return checkrun.Execute(ctx, stages, moment, do, nil)
 	}
-	run := checkrun.Execute(runCtx, stages, moment, c.doStage, func(r checkrun.Run) {
+	run := checkrun.Execute(runCtx, stages, moment, do, func(r checkrun.Run) {
 		liveChecks.update(lr, r)
 		c.publishRun(id, title, r)
 	})
@@ -159,9 +163,12 @@ func (c *toolCtx) runTitle(stages []checkrun.Stage) string {
 	return fmt.Sprintf("%d checks", len(stages))
 }
 
-// stageWhat is what a stage runs, in words: its command, or the label of
-// the project command it names.
+// stageWhat is what a stage runs, in words: its command, the label of the
+// project command it names, or a review's rules.
 func (c *toolCtx) stageWhat(s checkrun.Stage) string {
+	if s.Kind == checkrun.KindReview {
+		return "a review against: " + firstLine(s.Rules, 80)
+	}
 	if s.Kind == checkrun.KindAction {
 		if a, ok := c.project.findAction(s.ActionID); ok {
 			return a.Label
@@ -184,6 +191,8 @@ func (c *toolCtx) publishRun(id, title string, r checkrun.Run) {
 	output := ""
 	if f, ok := r.Failed(); ok {
 		output = f.Output
+	} else if u, ok := r.Unsure(); ok {
+		output = u.Output
 	} else if len(r.Stages) == 1 {
 		output = r.Stages[0].Output
 	}
@@ -232,6 +241,9 @@ func runSummary(r checkrun.Run, held []checkrun.Stage) string {
 	switch r.State {
 	case checkrun.Passed:
 		fmt.Fprintf(&b, "All %d checks passed.\n", len(r.Stages))
+	case checkrun.Unreviewed:
+		u, _ := r.Unsure()
+		fmt.Fprintf(&b, "No check failed, but %q could not review the change.\n", u.Name)
 	case checkrun.Stopped:
 		b.WriteString("The checks were stopped.\n")
 	default:
@@ -242,6 +254,8 @@ func runSummary(r checkrun.Run, held []checkrun.Stage) string {
 		switch s.State {
 		case checkrun.Skipped, checkrun.Pending:
 			fmt.Fprintf(&b, "- %s: not run\n", s.Name)
+		case checkrun.Unreviewed:
+			fmt.Fprintf(&b, "- %s: not reviewed: %s\n", s.Name, s.Output)
 		default:
 			fmt.Fprintf(&b, "- %s: %s (%.0fs)\n", s.Name, s.State, s.Took)
 		}
@@ -303,21 +317,29 @@ func checksField(actions []ProjectAction, mayRunActions bool) ui.FormField {
 		}
 	}
 	cols := []ui.FormField{{Field: "name", Label: "Name", Type: "text", Placeholder: "Tests"}}
+	kinds := []ui.SelectOption{{Value: checkrun.KindCommand, Label: "A command, in the sandbox"}}
 	if len(picks) > 0 {
-		cols = append(cols, ui.FormField{Field: "kind", Label: "Runs", Type: "select", Default: checkrun.KindCommand,
-			Options: []ui.SelectOption{
-				{Value: checkrun.KindCommand, Label: "A command, in the sandbox"},
-				{Value: checkrun.KindAction, Label: "One of this project's commands, on the host"},
-			}})
+		kinds = append(kinds, ui.SelectOption{Value: checkrun.KindAction, Label: "One of this project's commands, on the host"})
 	}
-	cols = append(cols, ui.FormField{Field: "command", Label: "Command", Type: "text", Placeholder: "go vet ./...", ShowWhen: "kind:!" + checkrun.KindAction})
+	kinds = append(kinds, ui.SelectOption{Value: checkrun.KindReview, Label: "A review: a model reads the change against rules"})
+	cols = append(cols,
+		ui.FormField{Field: "kind", Label: "Runs", Type: "select", Default: checkrun.KindCommand, Options: kinds},
+		ui.FormField{Field: "command", Label: "Command", Type: "text", Placeholder: "go vet ./...", ShowWhen: "kind:" + checkrun.KindCommand})
 	if len(picks) > 0 {
 		cols = append(cols, ui.FormField{Field: "action_id", Label: "Command", Type: "select", Options: picks, ShowWhen: "kind:" + checkrun.KindAction})
 	}
 	cols = append(cols,
+		ui.FormField{Field: "rules", Label: "Rules", Type: "textarea", Rows: 3, ShowWhen: "kind:" + checkrun.KindReview,
+			Placeholder: "What the change must keep to, one rule per line"},
+		ui.FormField{Field: "model", Label: "Reviewer", Type: "select", ShowWhen: "kind:" + checkrun.KindReview,
+			Options: []ui.SelectOption{
+				{Value: "", Label: "The worker"},
+				{Value: checkrun.ModelLead, Label: "The lead (never for a Private project or conversation)"},
+			}})
+	cols = append(cols,
 		ui.FormField{Field: "when", Label: "Must pass", Type: "select",
 			Options: []ui.SelectOption{
-				{Value: "", Label: "Default: a sandbox command at the end of each turn, a project command before a commit"},
+				{Value: "", Label: "Default: a sandbox command at the end of each turn, a project command or a review before a commit"},
 				{Value: checkrun.AtTurn, Label: "At the end of each turn, and before a commit or a push"},
 				{Value: checkrun.AtCommit, Label: "Before a commit or a push"},
 				{Value: checkrun.AtPublish, Label: "Before a push"},
@@ -325,7 +347,8 @@ func checksField(actions []ProjectAction, mayRunActions bool) ui.FormField {
 			}},
 		ui.FormField{Field: "timeout_sec", Label: "Timeout (s)", Type: "number", Min: 0, Max: checkrun.MaxTimeout},
 	)
-	help := "Run after the check, in order, each only when every one before it passed. A check must pass before the moment it names and every one after it: one at the end of each turn also has to pass before a commit."
+	help := "Run after the check, in order, each only when every one before it passed. A check must pass before the moment it names and every one after it: one at the end of each turn also has to pass before a commit. " +
+		"A review reads what the turn changed at the end of a turn, and the change since the last commit before a commit or a push. One that cannot review (no model, too large a change) is marked not reviewed at the end of a turn and holds up a commit or a push, which you may make with the checks skipped."
 	if len(picks) > 0 {
 		help += " A project command runs on the host. At the end of a turn, or for a commit the assistant makes, it runs only if the assistant may run it."
 	}
@@ -347,6 +370,9 @@ func checksPromptLine(p Project) string {
 	var parts []string
 	for _, s := range p.Checks {
 		what := "`" + s.Command + "`"
+		if s.Kind == checkrun.KindReview {
+			what = "a review of your change against: " + firstLine(s.Rules, 120)
+		}
 		if s.Kind == checkrun.KindAction {
 			what = "a command on the host"
 			if a, ok := p.findAction(s.ActionID); ok {

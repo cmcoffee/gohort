@@ -68,6 +68,7 @@ const anvilCSS = `
 .anvil-check-failed .anvil-edit-icon { color: #dc2626; opacity: 1; }
 .anvil-check-running .anvil-edit-icon { font-family: monospace; }
 .anvil-check-stopped .anvil-edit-icon { color: var(--text-mute, #888); opacity: 1; }
+.anvil-check-unreviewed .anvil-edit-icon { color: var(--warn, #c9a227); opacity: 1; }
 .anvil-check-stages { padding: 0.15rem 0.6rem 0.35rem 1.9rem; font-size: 0.85em; }
 .anvil-check-stage { color: var(--text-mute, #888); white-space: nowrap; overflow: hidden; text-overflow: clip; }
 .anvil-check-stage-passed { color: #16a34a; }
@@ -273,17 +274,19 @@ const anvilCheckBlockJS = `function(d) {
     var data = d.data || {};
     var state = data.state || d.text || 'running';
     var red = state === 'failed' || state === 'stopped';
+    // A review that could not say: not red, and opened on why.
+    var unsure = state === 'unreviewed';
     var stages = [];
     try { stages = data.stages ? JSON.parse(data.stages) : []; } catch (e) { stages = []; }
     var current = null, currentAt = 0;
     stages.forEach(function(s, i) { if (s.state === 'running') { current = s; currentAt = i + 1; } });
-    wrap.className = 'anvil-edit anvil-check anvil-check-' + state + (red ? ' open' : '');
+    wrap.className = 'anvil-edit anvil-check anvil-check-' + state + (red || unsure ? ' open' : '');
     wrap.textContent = '';
     var head = document.createElement('div');
     head.className = 'anvil-edit-head';
     var icon = document.createElement('span');
     icon.className = 'anvil-edit-icon';
-    var iconText = document.createTextNode(state === 'passed' ? '\u2713' : (red ? '\u2717' : frames[0]));
+    var iconText = document.createTextNode(state === 'passed' ? '\u2713' : (red ? '\u2717' : (unsure ? '?' : frames[0])));
     icon.appendChild(iconText);
     head.appendChild(icon);
     var label = document.createElement('span');
@@ -291,9 +294,9 @@ const anvilCheckBlockJS = `function(d) {
     var page = data.kind === 'page';
     var verb = page
       ? (state === 'passed' ? 'Looked at the page: ' : (state === 'failed' ? 'The page has problems: ' : 'Loading the page: '))
-      : (state === 'passed' ? 'Check passed: ' : (state === 'failed' ? 'Check failed: ' : (state === 'stopped' ? 'Check stopped: ' : 'Checking: ')));
+      : (state === 'passed' ? 'Check passed: ' : (state === 'failed' ? 'Check failed: ' : (state === 'stopped' ? 'Check stopped: ' : (unsure ? 'Not reviewed: ' : 'Checking: '))));
     if (stages.length && !page) {
-      verb = state === 'passed' ? 'Checks passed: ' : (red ? 'Checks ' + state + ': ' : 'Checking: ');
+      verb = state === 'passed' ? 'Checks passed: ' : (red ? 'Checks ' + state + ': ' : (unsure ? 'Checks not reviewed: ' : 'Checking: '));
     }
     label.textContent = verb + (d.title || '');
     label.title = d.title || '';
@@ -330,9 +333,9 @@ const anvilCheckBlockJS = `function(d) {
       stages.forEach(function(s) {
         var row = document.createElement('div');
         row.className = 'anvil-check-stage anvil-check-stage-' + s.state;
-        var mark = {passed: '\u2713', failed: '\u2717', stopped: '\u2717', running: '\u2022', skipped: '-', pending: '\u25cb'}[s.state] || '';
+        var mark = {passed: '\u2713', failed: '\u2717', stopped: '\u2717', running: '\u2022', skipped: '-', pending: '\u25cb', unreviewed: '?'}[s.state] || '';
         var when = s.state === 'skipped' ? 'not run' : (s.state === 'pending' ? 'waiting' :
-          (s.state === 'running' ? 'running' : s.state + ', ' + Math.round(s.took || 0) + 's'));
+          (s.state === 'running' ? 'running' : (s.state === 'unreviewed' ? 'not reviewed' : s.state) + ', ' + Math.round(s.took || 0) + 's'));
         row.textContent = mark + ' ' + s.name + ' (' + when + ')';
         list.appendChild(row);
       });
@@ -820,9 +823,10 @@ const anvilRunJS = `function(ctx) {
         var r = st && st.run;
         if (!r || !r.stages || !r.stages.length) return;
         var lines = r.stages.map(function(x) {
-          return x.name + ': ' + (x.state === 'skipped' ? 'not run' : x.state) + (x.took ? ' (' + Math.round(x.took) + 's)' : '');
+          return x.name + ': ' + (x.state === 'skipped' ? 'not run' : (x.state === 'unreviewed' ? 'not reviewed' : x.state)) + (x.took ? ' (' + Math.round(x.took) + 's)' : '');
         });
-        var bad = r.stages.filter(function(x) { return (x.state === 'failed' || x.state === 'stopped') && x.output; })[0];
+        var bad = r.stages.filter(function(x) { return (x.state === 'failed' || x.state === 'stopped') && x.output; })[0] ||
+          r.stages.filter(function(x) { return x.state === 'unreviewed' && x.output; })[0];
         detail.textContent = lines.join('\n') + (bad ? '\n\n' + bad.name + ':\n' + bad.output : '');
         detail.style.display = 'block';
         if (st.progress && detail.isConnected) setTimeout(paintRun, 2000);

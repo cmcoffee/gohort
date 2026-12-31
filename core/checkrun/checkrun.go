@@ -25,6 +25,15 @@ const (
 	// KindAction runs one of the caller's operator-written commands, named
 	// by ActionID. A stage never carries a host command of its own.
 	KindAction = "action"
+	// KindReview has a model read the change against Rules and say whether
+	// it holds to them, naming the file and line of each problem.
+	KindReview = "review"
+)
+
+// Models a review stage may run on.
+const (
+	ModelWorker = "worker"
+	ModelLead   = "lead"
 )
 
 // Moments a stage gates. They are cumulative: a stage that gates the end of
@@ -50,6 +59,8 @@ const (
 	MaxName = 60
 	// MaxTimeout bounds a stage's own limit.
 	MaxTimeout = 3600
+	// MaxRules bounds a review stage's rules.
+	MaxRules = 4000
 )
 
 // Stage is one step of a project's checks.
@@ -60,6 +71,11 @@ type Stage struct {
 	Command string `json:"command,omitempty"`
 	// ActionID names a KindAction stage's operator command.
 	ActionID string `json:"action_id,omitempty"`
+	// Rules are what a KindReview stage holds the change to.
+	Rules string `json:"rules,omitempty"`
+	// Model is the model a KindReview stage runs on: ModelWorker (or empty)
+	// or ModelLead.
+	Model string `json:"model,omitempty"`
 	// When is the first moment the stage gates (AtTurn, AtCommit, AtPublish)
 	// or AtRequest. Empty: the kind's default (DefaultWhen).
 	When string `json:"when,omitempty"`
@@ -68,11 +84,11 @@ type Stage struct {
 }
 
 // DefaultWhen is the moment a stage of kind gates when it names none: a
-// command at the end of a turn, as a project's check does; a host command
-// before a commit, since it is slow or acts on the host and should not run
-// after every edit.
+// command at the end of a turn, as a project's check does; a host command or
+// a review before a commit, since they are slow, act on the host or cost a
+// model call, and should not run after every edit.
 func DefaultWhen(kind string) string {
-	if kind == KindAction {
+	if kind == KindAction || kind == KindReview {
 		return AtCommit
 	}
 	return AtTurn
@@ -112,12 +128,17 @@ func Normalize(in []Stage) ([]Stage, error) {
 		s.Kind = strings.TrimSpace(s.Kind)
 		s.Command = strings.TrimSpace(s.Command)
 		s.ActionID = strings.TrimSpace(s.ActionID)
+		s.Rules = strings.TrimSpace(s.Rules)
+		s.Model = strings.TrimSpace(s.Model)
 		s.When = strings.TrimSpace(s.When)
-		if s.Name == "" && s.Command == "" && s.ActionID == "" {
+		if s.Name == "" && s.Command == "" && s.ActionID == "" && s.Rules == "" {
 			continue
 		}
 		if s.Kind == "" {
 			s.Kind = KindCommand
+		}
+		if s.Kind != KindReview {
+			s.Rules, s.Model = "", ""
 		}
 		switch s.Kind {
 		case KindCommand:
@@ -132,6 +153,21 @@ func Normalize(in []Stage) ([]Stage, error) {
 			s.Command = ""
 			if s.ActionID == "" {
 				return nil, fmt.Errorf("the check %q names no command to run", label(s))
+			}
+		case KindReview:
+			s.Command, s.ActionID = "", ""
+			if s.Rules == "" {
+				return nil, fmt.Errorf("the review %q has no rules to hold the change to", label(s))
+			}
+			if len(s.Rules) > MaxRules {
+				return nil, fmt.Errorf("the review %q has rules over %d characters", label(s), MaxRules)
+			}
+			switch s.Model {
+			case "", ModelWorker:
+				s.Model = ""
+			case ModelLead:
+			default:
+				return nil, fmt.Errorf("the review %q runs on an unknown model (%s)", label(s), s.Model)
 			}
 		default:
 			return nil, fmt.Errorf("the check %q is of an unknown kind (%s)", label(s), s.Kind)
@@ -167,6 +203,9 @@ func label(s Stage) string {
 	if name == "" {
 		name = s.ActionID
 	}
+	if s.Kind == KindReview {
+		name = "Review"
+	}
 	if len(name) > 40 {
 		name = name[:40]
 	}
@@ -182,6 +221,11 @@ const (
 	Stopped = "stopped"
 	// Skipped is a stage after a red one: it did not run.
 	Skipped = "skipped"
+	// Unreviewed is a stage that could not say either way (a review with no
+	// verdict), run where nothing waits on it: the end of a turn, or on
+	// request. It is not red, and the stages after it run. Wherever a commit
+	// or a push waits on it, the same stage is Failed instead.
+	Unreviewed = "unreviewed"
 )
 
 // Result is one stage of a run.
@@ -204,6 +248,16 @@ type Run struct {
 	Stages  []Result  `json:"stages"`
 }
 
+// Unsure is the first stage that could not say, if one could not.
+func (r Run) Unsure() (Result, bool) {
+	for _, s := range r.Stages {
+		if s.State == Unreviewed {
+			return s, true
+		}
+	}
+	return Result{}, false
+}
+
 // Failed is the stage that ended the run red, if one did.
 func (r Run) Failed() (Result, bool) {
 	for _, s := range r.Stages {
@@ -218,7 +272,7 @@ func (r Run) Failed() (Result, bool) {
 func (r Run) Done() int {
 	n := 0
 	for _, s := range r.Stages {
-		if s.State == Passed || s.State == Failed || s.State == Stopped {
+		if s.State == Passed || s.State == Failed || s.State == Stopped || s.State == Unreviewed {
 			n++
 		}
 	}
@@ -232,6 +286,10 @@ func (r Run) Progress(now time.Time) string {
 	switch r.State {
 	case Passed:
 		return fmt.Sprintf("All %d passed", total)
+	case Unreviewed:
+		if s, ok := r.Unsure(); ok {
+			return fmt.Sprintf("%s not reviewed (%d of %d)", s.Name, r.Done(), total)
+		}
 	case Failed, Stopped:
 		if s, ok := r.Failed(); ok {
 			return fmt.Sprintf("%s %s (%d of %d)", s.Name, s.State, r.Done(), total)
@@ -245,13 +303,26 @@ func (r Run) Progress(now time.Time) string {
 	return fmt.Sprintf("%d of %d", r.Done(), total)
 }
 
-// Do runs one stage and says whether it passed, with its output.
-type Do func(ctx context.Context, s Stage) (ok bool, output string)
+// Outcome is how one stage went.
+type Outcome struct {
+	OK     bool
+	Output string
+	// Unsure is a stage that could not say either way: a review whose model
+	// gave no verdict, or that could not read the change. Unreviewed where
+	// nothing waits on the run (AtTurn, AtRequest); red before a commit or
+	// a push, which must not go ahead on a check nobody made.
+	Unsure bool
+}
+
+// Do runs one stage and says how it went.
+type Do func(ctx context.Context, s Stage) Outcome
 
 // Execute runs stages in order for moment. A stage starts only when every
 // one before it passed; a red one leaves the rest Skipped. A context that
 // ends (Stop, or the caller giving up) ends the run at the stage running,
-// which is marked Stopped. report, when set, is handed a copy of the run as
+// which is marked Stopped. A stage that could not say (Outcome.Unsure) is
+// Unreviewed at AtTurn and AtRequest, where the stages after it run, and
+// Failed before a commit or a push. report, when set, is handed a copy of the run as
 // each stage starts (with how the ones before it went) and once as the run
 // ends, so a caller can draw it live; it must not keep the slice it is
 // handed past the call.
@@ -282,14 +353,16 @@ func Execute(ctx context.Context, stages []Stage, moment string, do Do, report f
 		run.Stages[i].State = Running
 		run.Stages[i].Started = start.UTC()
 		send()
-		ok, out := do(ctx, s)
-		run.Stages[i].Output = out
+		out := do(ctx, s)
+		run.Stages[i].Output = out.Output
 		run.Stages[i].Took = time.Since(start).Round(100 * time.Millisecond).Seconds()
 		switch {
 		case ctx.Err() != nil:
 			run.Stages[i].State = Stopped
 			red = true
-		case ok:
+		case out.Unsure && order[moment] < order[AtCommit]:
+			run.Stages[i].State = Unreviewed
+		case out.OK && !out.Unsure:
 			run.Stages[i].State = Passed
 		default:
 			run.Stages[i].State = Failed
@@ -298,6 +371,9 @@ func Execute(ctx context.Context, stages []Stage, moment string, do Do, report f
 	}
 	run.Ended = time.Now().UTC()
 	run.State = Passed
+	if _, ok := run.Unsure(); ok {
+		run.State = Unreviewed
+	}
 	if f, ok := run.Failed(); ok {
 		run.State = f.State
 	}

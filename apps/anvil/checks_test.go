@@ -124,8 +124,8 @@ func TestAHostCommandRunsForTheAssistantOnlyWhenItMayRunIt(t *testing.T) {
 	if out, _ := tool.Handler(context.Background(), map[string]any{}); exists(c.base, "deployed") || !strings.Contains(out, "not run for you") {
 		t.Errorf("a command ran for someone who may not run it: %q", out)
 	}
-	if ok, why := c.doActionStage(context.Background(), c.project.Checks[0]); ok || !strings.Contains(why, "administrator") {
-		t.Errorf("run directly: %v %q", ok, why)
+	if o := c.doActionStage(context.Background(), c.project.Checks[0]); o.OK || !strings.Contains(o.Output, "administrator") {
+		t.Errorf("run directly: %+v", o)
 	}
 }
 
@@ -133,12 +133,12 @@ func TestAHostCommandRunsForTheAssistantOnlyWhenItMayRunIt(t *testing.T) {
 // one, fails with why rather than running something else.
 func TestAHostCommandStageFailsWithWhyWhenItCannotRun(t *testing.T) {
 	c := actionProject(t, true, checkrun.AtRequest)
-	if ok, why := c.doActionStage(context.Background(), checkrun.Stage{Kind: checkrun.KindAction, ActionID: "gone"}); ok || !strings.Contains(why, "no longer has") {
-		t.Errorf("%v %q", ok, why)
+	if o := c.doActionStage(context.Background(), checkrun.Stage{Kind: checkrun.KindAction, ActionID: "gone"}); o.OK || !strings.Contains(o.Output, "no longer has") {
+		t.Errorf("%+v", o)
 	}
 	c.project.Actions[0].Detached = true
-	if ok, why := c.doActionStage(context.Background(), c.project.Checks[0]); ok || !strings.Contains(why, "detached") || exists(c.base, "deployed") {
-		t.Errorf("%v %q", ok, why)
+	if o := c.doActionStage(context.Background(), c.project.Checks[0]); o.OK || !strings.Contains(o.Output, "detached") || exists(c.base, "deployed") {
+		t.Errorf("%+v", o)
 	}
 }
 
@@ -186,13 +186,18 @@ func TestTheEditorOffersHostCommandsOnlyToWhoMayRunThem(t *testing.T) {
 		m := map[string]bool{}
 		for _, c := range checksField(acts, may).Columns {
 			m[c.Field] = true
+			if c.Field == "kind" {
+				for _, o := range c.Options {
+					m["kind:"+o.Value] = true
+				}
+			}
 		}
 		return m
 	}
-	if got := cols(false); got["kind"] || got["action_id"] || !got["command"] || !got["when"] {
+	if got := cols(false); got["kind:"+checkrun.KindAction] || got["action_id"] || !got["command"] || !got["when"] {
 		t.Errorf("for someone who may not run commands: %v", got)
 	}
-	if got := cols(true); !got["kind"] || !got["action_id"] {
+	if got := cols(true); !got["kind:"+checkrun.KindAction] || !got["action_id"] {
 		t.Errorf("for someone who may: %v", got)
 	}
 	for _, c := range checksField(acts, true).Columns {

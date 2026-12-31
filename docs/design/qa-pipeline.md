@@ -1,6 +1,6 @@
 # A project's checks: from one command to a QA pipeline
 
-Status: agreed 2026-12-30 (decisions at the end). Phase 1 built and merged in 0.9.1402; phase 2 next.
+Status: agreed 2026-12-30 (decisions at the end). Phase 1 built and merged in 0.9.1402; phase 2 built in 0.9.1404; phase 3 held (decision 4).
 
 ## Where Anvil is now
 
@@ -64,6 +64,22 @@ Three kinds, each an existing trust level, nothing new:
   since the turn began at turn end) against `rules` and gives a verdict with
   findings, in the `decide.Verdict` shape the other judges use. Findings name
   the file and line, so a failing review reads like a failing test.
+
+  As built (0.9.1404, `apps/anvil/review.go`): at the end of a turn, and from
+  the check tool during one, a review reads the edit journal's entries since
+  the turn began, each file's first pre-image against the disk now. That
+  needs no snapshot and writes nothing into the repository; what the journal
+  could not record (a command changing more files than it records, a binary)
+  is not in it. Before a commit or a push it reads `git diff` against the last
+  commit plus the untracked files git does not ignore: what that commit
+  holds. Commits already made are not reviewed again at a push, which cannot
+  know what the remote lacks without fetching. A stage's `model` is the
+  worker (default, the `anvil.review` judge key, routable like other checks)
+  or the lead, which is refused for a Private conversation, a project in
+  Private mode or Anvil set to Force Private, and is sent no secret-shaped
+  line. Past 60,000 characters there is no review, never a pass. A stage that
+  cannot say is "not reviewed" (`checkrun.Unreviewed`) where nothing waits,
+  and red before a commit or a push.
 
 ### When stages run
 

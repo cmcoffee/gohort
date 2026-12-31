@@ -112,6 +112,10 @@ type toolCtx struct {
 	prefix     string
 	inRepo     bool
 
+	// turnStart is when this turn began: a review at its end reads the
+	// edit journal from here (review.go). Zero outside a turn.
+	turnStart time.Time
+
 	// emitBlock publishes any other card (a check run) into the live turn.
 	// Nil for a headless run.
 	emitBlock func(agenthost.Block)

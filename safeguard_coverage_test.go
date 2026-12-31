@@ -21,6 +21,7 @@ import (
 // guard against anything: why each is not a safeguard.
 var notSafeguards = map[string]string{
 	"memory.gate":                        "decides whether something said is worth remembering",
+	"anvil.review":                       "a check a project sets for itself, reviewing a change against the project's own rules",
 	"memory.conflict_check":              "notices a new finding contradicting one already kept, for tidying memory",
 	"app.orchestrate.channel_followup":   "decides whether a channel message is a reply the agent should take up",
 	"app.orchestrate.channel_gatekeeper": "decides whether a channel message is one the agent should take up",

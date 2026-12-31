@@ -39,9 +39,9 @@ func three() []Stage {
 // the rest unrun, and the run is red, naming it.
 func TestARedStageLeavesTheRestUnrun(t *testing.T) {
 	var ran []string
-	run := Execute(context.Background(), three(), AtCommit, func(_ context.Context, s Stage) (bool, string) {
+	run := Execute(context.Background(), three(), AtCommit, func(_ context.Context, s Stage) Outcome {
 		ran = append(ran, s.Name)
-		return s.Name != "Tests", s.Name + " said so"
+		return Outcome{OK: s.Name != "Tests", Output: s.Name + " said so"}
 	}, nil)
 	if strings.Join(ran, ",") != "Build,Tests" {
 		t.Errorf("ran %v", ran)
@@ -63,7 +63,7 @@ func TestARedStageLeavesTheRestUnrun(t *testing.T) {
 
 // Every stage passing is a passing run.
 func TestARunPassesWhenEveryStagePasses(t *testing.T) {
-	run := Execute(context.Background(), three(), AtTurn, func(context.Context, Stage) (bool, string) { return true, "" }, nil)
+	run := Execute(context.Background(), three(), AtTurn, func(context.Context, Stage) Outcome { return Outcome{OK: true} }, nil)
 	if run.State != Passed || run.Done() != 3 {
 		t.Errorf("run %s, %d done", run.State, run.Done())
 	}
@@ -77,13 +77,13 @@ func TestARunPassesWhenEveryStagePasses(t *testing.T) {
 func TestAStoppedRunEndsAtTheStageRunning(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var ran []string
-	run := Execute(ctx, three(), AtCommit, func(ctx context.Context, s Stage) (bool, string) {
+	run := Execute(ctx, three(), AtCommit, func(ctx context.Context, s Stage) Outcome {
 		ran = append(ran, s.Name)
 		if s.Name == "Tests" {
 			cancel()
-			return false, "killed"
+			return Outcome{Output: "killed"}
 		}
-		return true, ""
+		return Outcome{OK: true}
 	}, nil)
 	if strings.Join(ran, ",") != "Build,Tests" {
 		t.Errorf("ran %v", ran)
@@ -92,9 +92,9 @@ func TestAStoppedRunEndsAtTheStageRunning(t *testing.T) {
 		t.Errorf("run %s, stages %+v", run.State, run.Stages)
 	}
 	// Stopped before it began: the first stage never starts.
-	run = Execute(ctx, three(), AtCommit, func(context.Context, Stage) (bool, string) {
+	run = Execute(ctx, three(), AtCommit, func(context.Context, Stage) Outcome {
 		t.Error("a stage started on a stopped run")
-		return true, ""
+		return Outcome{OK: true}
 	}, nil)
 	if run.State != Stopped || run.Stages[0].State != Stopped {
 		t.Errorf("run %s, stages %+v", run.State, run.Stages)
@@ -106,7 +106,7 @@ func TestAStoppedRunEndsAtTheStageRunning(t *testing.T) {
 // repeats.
 func TestARunIsReportedAsEachStageStartsAndAsItEnds(t *testing.T) {
 	var seen []Run
-	Execute(context.Background(), three(), AtTurn, func(context.Context, Stage) (bool, string) { return true, "" },
+	Execute(context.Background(), three(), AtTurn, func(context.Context, Stage) Outcome { return Outcome{OK: true} },
 		func(r Run) { seen = append(seen, r) })
 	if len(seen) != 4 {
 		t.Fatalf("%d reports, want 4", len(seen))
@@ -185,5 +185,66 @@ func TestAStageThatCannotRunIsRefusedWhenSaved(t *testing.T) {
 	}
 	if _, err := Normalize(many); err == nil {
 		t.Error("a list over the limit was accepted")
+	}
+}
+
+// A review that could not say is not reviewed where nothing waits on the
+// run, and the stages after it still run; before a commit or a push it is
+// red, so neither goes ahead on a check nobody made.
+func TestAStageThatCannotSayIsRedOnlyWhereSomethingWaits(t *testing.T) {
+	unsure := func(_ context.Context, s Stage) Outcome {
+		if s.Name == "Tests" {
+			return Outcome{OK: true, Output: "could not review: model down", Unsure: true}
+		}
+		return Outcome{OK: true}
+	}
+	for _, m := range []string{AtTurn, AtRequest} {
+		run := Execute(context.Background(), three(), m, unsure, nil)
+		if run.State != Unreviewed || run.Stages[1].State != Unreviewed || run.Stages[2].State != Passed {
+			t.Errorf("%s: %+v", m, run)
+		}
+		if _, red := run.Failed(); red {
+			t.Errorf("%s: a stage that could not say must not be red", m)
+		}
+		if got := run.Progress(time.Now()); got != "Tests not reviewed (3 of 3)" {
+			t.Errorf("%s: progress %q", m, got)
+		}
+	}
+	for _, m := range []string{AtCommit, AtPublish} {
+		run := Execute(context.Background(), three(), m, unsure, nil)
+		if run.State != Failed || run.Stages[1].State != Failed || run.Stages[2].State != Skipped {
+			t.Errorf("%s: %+v", m, run)
+		}
+	}
+}
+
+// A review stage keeps its rules and model, waits for a commit unless told
+// otherwise, and is refused without rules or on a model it cannot run on.
+func TestAReviewStageIsSavedWithItsRules(t *testing.T) {
+	got, err := Normalize([]Stage{
+		{Kind: KindReview, Rules: "  no secrets in code  ", Model: " lead ", Command: "stray", ActionID: "stray"},
+		{Name: "Style", Kind: KindReview, Rules: "short functions", Model: ModelWorker},
+		{Name: "Tests", Command: "go test ./...", Rules: "stray", Model: ModelLead},
+		{Kind: KindReview, Rules: "only rules"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 || got[3].Rules != "only rules" || got[0].Name != "Review" || got[0].Rules != "no secrets in code" || got[0].Model != ModelLead ||
+		got[0].Command != "" || got[0].ActionID != "" || got[1].Model != "" || got[2].Rules != "" || got[2].Model != "" {
+		t.Errorf("%+v", got)
+	}
+	if got[0].Moment() != AtCommit || got[2].Moment() != AtTurn {
+		t.Errorf("a review waits for a commit, a command for the end of a turn: %s %s", got[0].Moment(), got[2].Moment())
+	}
+	bad := map[string][]Stage{
+		"no rules":      {{Name: "R", Kind: KindReview}},
+		"long rules":    {{Name: "R", Kind: KindReview, Rules: strings.Repeat("r", MaxRules+1)}},
+		"unknown model": {{Name: "R", Kind: KindReview, Rules: "r", Model: "judge"}},
+	}
+	for why, in := range bad {
+		if _, err := Normalize(in); err == nil {
+			t.Errorf("%s: accepted", why)
+		}
 	}
 }

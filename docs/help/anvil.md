@@ -18,3 +18,5 @@ Anvil is a coding assistant that works on a project with you: it reads the code,
 Anvil never pushes on its own. **Publish** sends your commits elsewhere, where that is allowed, or you can download them.
 
 Which model does Anvil's work is under a project's **Settings**, in **Model**: the same Lead model scale, reasoning and Private switch an agent has, for all your projects. A project's own **Reasoning** can override it for that project.
+
+A project's **Settings** can add checks that run after its own: a command, or a **review**, where a model reads the change against rules you write and names the file and line of each place it breaks them. A review waits for a commit by default. One that cannot review (no model, too large a change) is shown as not reviewed at the end of a turn, and holds up a commit until it can, or until you commit with the checks skipped.
