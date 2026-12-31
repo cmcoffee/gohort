@@ -66,10 +66,11 @@ func fakeMCPHandler(w http.ResponseWriter, r *http.Request) {
 
 // Anybody's server may be on this network, over plain http there; one on the
 // internet must be https, since its traffic carries a token; none may be at
-// a metadata address.
+// a metadata address; and only an administrator's may be on the machine
+// gohort runs on (loopback), where gohort's own port is.
 func TestAPersonalServerMayBeOnThisNetwork(t *testing.T) {
 	withStore(t)
-	for i, u := range []string{"https://127.0.0.1/mcp", "https://10.0.0.4/mcp", "https://nas.local/mcp", "http://192.168.1.9/mcp"} {
+	for i, u := range []string{"https://10.0.0.4/mcp", "https://nas.local/mcp", "http://192.168.1.9/mcp"} {
 		if err := Save(Server{Owner: "dana", Name: fmt.Sprintf("x%d", i), URL: u}, "", false); err != nil {
 			t.Errorf("dana's server at %s: %v", u, err)
 		}
@@ -88,6 +89,14 @@ func TestAPersonalServerMayBeOnThisNetwork(t *testing.T) {
 	}
 	if err := Save(Server{Owner: "boss", Name: "nas", URL: "http://10.0.0.4/mcp"}, "", false); err != nil {
 		t.Errorf("an administrator's internal server: %v", err)
+	}
+	for i, u := range []string{"http://127.0.0.1:8181/mcp", "https://localhost/mcp", "http://LocalHost./mcp", "http://gohort.localhost/mcp", "http://0.0.0.0:8181/mcp", "http://[::1]:8181/mcp"} {
+		if err := Save(Server{Owner: "dana", Name: fmt.Sprintf("self%d", i), URL: u}, "", false); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+			t.Errorf("dana's server on the machine gohort runs on (%s): %v", u, err)
+		}
+	}
+	if err := Save(Server{Owner: "boss", Name: "local", URL: "http://127.0.0.1:9000/mcp"}, "", false); err != nil {
+		t.Errorf("an administrator's server on this machine: %v", err)
 	}
 	if err := Save(Server{Owner: "dana", Name: "Bad Name", URL: "https://mcp.example.com/mcp"}, "", false); err == nil {
 		t.Error("a name with spaces was accepted")
@@ -209,14 +218,28 @@ func TestMovingAServerDropsWhatItWasGiven(t *testing.T) {
 
 // The save check reads the URL as written; the connection is checked again on
 // the address actually dialled, so a name that resolves to a metadata
-// address is refused there.
+// address, or to the machine gohort runs on, is refused there. The stand-in
+// server listens on loopback: an administrator's server reaches it, anybody
+// else's does not.
 func TestTheDialIsCheckedToo(t *testing.T) {
 	withStore(t)
 	srv := fakeMCP(t)
-	if resp, err := httpClient(Server{Owner: "dana"}).Get(srv.URL); err != nil {
-		t.Errorf("a person's server: %v", err)
+	if resp, err := httpClient(Server{Owner: "boss"}).Get(srv.URL); err != nil {
+		t.Errorf("an administrator's server on this machine: %v", err)
 	} else {
 		resp.Body.Close()
+	}
+	if resp, err := httpClient(Server{Owner: "dana"}).Get(srv.URL); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		t.Errorf("dana's server reached the machine gohort runs on: %v", err)
+	}
+	if resp, err := httpClient(Server{Owner: "dana"}).Get(strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		t.Errorf("a name for this machine got past the dial: %v", err)
 	}
 	tr := sourcehooks.BaseTransport(httpClient(Server{Owner: "dana"}).Transport)
 	ok := tr != nil

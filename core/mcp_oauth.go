@@ -29,16 +29,47 @@ import (
 	"github.com/cmcoffee/gohort/core/sourcehooks"
 )
 
-// mcpOAuthHTTP is the client for all OAuth-side calls (discovery, DCR,
-// token). Per-call context still bounds each request.
+// mcpOAuthHTTP is the client for OAuth-side calls (discovery, DCR, token) on
+// an administrator's server or an administrator's own: anywhere on this
+// network or the internet but a cloud metadata address, checked on the
+// address actually dialled. mcpOAuthRecordHTTP is the one for everybody
+// else's, which also refuses the machine gohort runs on, as their server's
+// own calls do (mcppersonal's httpClient). The endpoints come from the
+// server's metadata, so whoever runs the server names them, and a refresh
+// calls them again later with nobody watching: a public server could name a
+// token endpoint on loopback. Per-call context still bounds each request.
 //
-// It dials the way the server's own tool calls do (mcppersonal's
-// httpClient): anywhere on this network or the internet but a cloud
-// metadata address, checked on the address actually dialled. The endpoints
-// it calls come from the server's metadata, so whoever runs the server names
-// them, and a refresh calls them again later with nobody watching.
-var mcpOAuthHTTP = &http.Client{Timeout: 30 * time.Second,
-	Transport: sourcehooks.StripForwarding(sourcehooks.NetworkTransport())}
+// Two clients, not one choosing per request: a connection one kept open
+// cannot then be reused by a call the other would refuse.
+var (
+	mcpOAuthHTTP = &http.Client{Timeout: 30 * time.Second,
+		Transport: sourcehooks.StripForwarding(sourcehooks.NetworkTransport())}
+	mcpOAuthRecordHTTP = &http.Client{Timeout: 30 * time.Second,
+		Transport: sourcehooks.StripForwarding(sourcehooks.RecordTransport())}
+)
+
+// mcpOAuthMachineKey marks a context whose OAuth calls may reach the machine
+// gohort runs on (mcpOAuthContext).
+type mcpOAuthMachineKey struct{}
+
+// mcpOAuthContext is ctx for server's OAuth calls on user's behalf: one that
+// may reach the machine gohort runs on when the server is an administrator's
+// (named as theirs are) or user is an administrator. Unmarked, a call
+// refuses it.
+func mcpOAuthContext(ctx context.Context, server, user string) context.Context {
+	if mcpNameRE.MatchString(server) || UserIsAdmin(user) {
+		return context.WithValue(ctx, mcpOAuthMachineKey{}, true)
+	}
+	return ctx
+}
+
+// mcpOAuthClient is the client ctx's OAuth calls go through.
+func mcpOAuthClient(ctx context.Context) *http.Client {
+	if ok, _ := ctx.Value(mcpOAuthMachineKey{}).(bool); ok {
+		return mcpOAuthHTTP
+	}
+	return mcpOAuthRecordHTTP
+}
 
 // mcpOAuthConfig is the server-level OAuth config, shared across users:
 // the (dynamically registered) client + discovered endpoints + the
@@ -219,7 +250,7 @@ func mcpProbeWWWAuthPRM(ctx context.Context, serverURL string) string {
 	if err != nil {
 		return ""
 	}
-	resp, err := mcpOAuthHTTP.Do(req)
+	resp, err := mcpOAuthClient(ctx).Do(req)
 	if err != nil {
 		return ""
 	}
@@ -334,7 +365,7 @@ func mcpRegisterClient(ctx context.Context, registrationEndpoint string, redirec
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	resp, err := mcpOAuthHTTP.Do(req)
+	resp, err := mcpOAuthClient(ctx).Do(req)
 	if err != nil {
 		return "", "", err
 	}
@@ -440,7 +471,7 @@ func mcpTokenRequest(ctx context.Context, endpoint string, form url.Values, prev
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	resp, err := mcpOAuthHTTP.Do(req)
+	resp, err := mcpOAuthClient(ctx).Do(req)
 	if err != nil {
 		return tok, err
 	}
@@ -478,7 +509,7 @@ func mcpGetJSON(ctx context.Context, url string, out any) error {
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := mcpOAuthHTTP.Do(req)
+	resp, err := mcpOAuthClient(ctx).Do(req)
 	if err != nil {
 		return err
 	}

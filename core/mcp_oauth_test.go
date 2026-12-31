@@ -58,6 +58,7 @@ func TestMCPCanonicalResource(t *testing.T) {
 // DCR, and a token endpoint that distinguishes the two grant types.
 func newStubAS(t *testing.T) *httptest.Server {
 	t.Helper()
+	standInsOnLoopback(t)
 	mux := http.NewServeMux()
 	var base string
 	srv := httptest.NewServer(mux)
@@ -344,6 +345,7 @@ func TestMCPTestOAuthChecksSignInNotHandshake(t *testing.T) {
 // list of connected apps) is the Service name, and Gohort when that is unset.
 func TestTheNameAnMCPServerShowsIsTheServiceName(t *testing.T) {
 	var got []string
+	standInsOnLoopback(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			ClientName string `json:"client_name"`
@@ -364,5 +366,41 @@ func TestTheNameAnMCPServerShowsIsTheServiceName(t *testing.T) {
 	}
 	if strings.Join(got, "|") != "Gohort|Team Desk" {
 		t.Errorf("registered as %q", got)
+	}
+}
+
+// standInsOnLoopback lets a test's stand-in servers, which listen on
+// loopback, be reached by OAuth calls for a server that is not an
+// administrator's, which refuse the machine gohort runs on: they stand for a
+// server on this network. TestOAuthForSomebodysOwnServerRefusesThisMachine
+// is the refusal itself.
+func standInsOnLoopback(t *testing.T) {
+	t.Helper()
+	prev := mcpOAuthRecordHTTP
+	mcpOAuthRecordHTTP = mcpOAuthHTTP
+	t.Cleanup(func() { mcpOAuthRecordHTTP = prev })
+}
+
+// OAuth calls for somebody's own server refuse the machine gohort runs on: a
+// public server's metadata could name a token endpoint on loopback, and a
+// refresh would post there with nobody watching. An administrator's server
+// (named as theirs are) reaches it; somebody's own server, for a person who
+// is not an administrator, does not.
+func TestOAuthForSomebodysOwnServerRefusesThisMachine(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	}))
+	defer srv.Close()
+	var out map[string]any
+	own := mcpOAuthContext(context.Background(), "personal:alice/x", "alice")
+	if err := mcpGetJSON(own, srv.URL, &out); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+		t.Errorf("alice's own server's OAuth reached the machine gohort runs on: %v", err)
+	}
+	if err := mcpGetJSON(context.Background(), srv.URL, &out); err == nil {
+		t.Error("an unmarked OAuth call reached the machine gohort runs on")
+	}
+	admins := mcpOAuthContext(context.Background(), "github", "alice")
+	if err := mcpGetJSON(admins, srv.URL, &out); err != nil {
+		t.Errorf("an administrator's server's OAuth on this machine: %v", err)
 	}
 }

@@ -118,6 +118,7 @@ func TestMCPOAuthReachesThisNetworkButNeverTheMetadataAddress(t *testing.T) {
 // person's own server always, an administrator's once nobody else is in.
 func TestAnOAuthClientTakesANewServiceName(t *testing.T) {
 	var names []string
+	standInsOnLoopback(t)
 	mux := http.NewServeMux()
 	as := httptest.NewServer(mux)
 	defer as.Close()

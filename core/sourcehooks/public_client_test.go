@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -105,5 +106,30 @@ func TestARequestGohortSendsCarriesNoForwardingHeaders(t *testing.T) {
 		if _, ok := c.Transport.(stripForwarding); !ok || BaseTransport(c.Transport) == nil {
 			t.Errorf("%s client does not strip: %T", name, c.Transport)
 		}
+	}
+}
+
+// A record somebody who is not an administrator saved reaches anywhere on
+// this network or the internet but a cloud metadata address and the machine
+// gohort runs on (loopback, and the unspecified address a dial takes as it).
+// Checked by the dialer's own address check, so nothing is dialled.
+func TestARecordDialerRefusesThisMachineAndNothingElseOnTheNetwork(t *testing.T) {
+	check := RecordDialer().Control
+	for _, addr := range []string{"127.0.0.1:8181", "127.9.9.9:80", "0.0.0.0:8181", "[::1]:443", "[::]:80", "[::ffff:127.0.0.1]:80"} {
+		if err := check("tcp", addr, nil); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+			t.Errorf("%s: %v", addr, err)
+		}
+	}
+	if err := check("tcp", "169.254.169.254:80", nil); err == nil || !strings.Contains(err.Error(), "metadata") {
+		t.Errorf("the metadata address: %v", err)
+	}
+	for _, addr := range []string{"10.0.0.4:80", "192.168.1.9:443", "172.16.0.2:80", "100.64.1.1:80", "[fd00::1]:443", "93.184.216.34:443"} {
+		if err := check("tcp", addr, nil); err != nil {
+			t.Errorf("%s, on this network or the internet, was refused: %v", addr, err)
+		}
+	}
+	// The dialer an agent's fetch and the sandbox relay use is unchanged.
+	if err := NetworkDialer().Control("tcp", "127.0.0.1:8181", nil); err != nil {
+		t.Errorf("NetworkDialer now refuses loopback: %v", err)
 	}
 }

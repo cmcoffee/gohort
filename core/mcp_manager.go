@@ -1146,7 +1146,7 @@ func (m *MCPManager) resolveOAuthToken(user, server string) (_ string, wait bool
 		}
 		return "", false, fmt.Errorf("no oauth config for %q", server)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(mcpOAuthContext(context.Background(), server, user), 30*time.Second)
 	defer cancel()
 	refreshing := time.Now()
 	nt, err := mcpRefreshAccess(ctx, cfg, tok)
@@ -1227,7 +1227,8 @@ func (m *MCPManager) Test(ctx context.Context, cfg MCPServerConfig, token string
 // (discovered, or set by hand) and a client, registered by the provider or
 // given as a Client ID.
 func (m *MCPManager) TestOAuthSignIn(ctx context.Context, cfg MCPServerConfig) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, mcpHandshakeTimeout())
+	// The admin form's test: an administrator's server.
+	ctx, cancel := context.WithTimeout(mcpOAuthContext(ctx, cfg.Name, ""), mcpHandshakeTimeout())
 	defer cancel()
 	disc, discErr := mcpDiscover(ctx, strings.TrimSpace(cfg.URL))
 	if u := strings.TrimSpace(cfg.OAuthAuthorizeURL); u != "" {
@@ -1402,7 +1403,7 @@ func (m *MCPManager) StartOAuthFor(st MCPOAuthStart) (string, error) {
 // Server and URL are cfg's).
 func (m *MCPManager) startOAuth(cfg MCPServerConfig, st MCPOAuthStart) (string, error) {
 	server, user, redirectURI := cfg.Name, st.User, st.RedirectURI
-	base := context.Background()
+	base := mcpOAuthContext(context.Background(), server, user)
 	// A person's own server has no record to set endpoints on, and its
 	// client is one the provider registers or one its owner did.
 	personal := !mcpNameRE.MatchString(server)
@@ -1556,7 +1557,7 @@ func (m *MCPManager) CompleteOAuth(state, code, completingUser string) error {
 	if !ok {
 		return fmt.Errorf("no oauth config for %q", p.server)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), mcpHandshakeTimeout())
+	ctx, cancel := context.WithTimeout(mcpOAuthContext(context.Background(), p.server, p.user), mcpHandshakeTimeout())
 	defer cancel()
 	tok, err := mcpExchangeCode(ctx, oc, code, p.verifier, p.redirectURI)
 	if err != nil {

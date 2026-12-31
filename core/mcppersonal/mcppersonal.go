@@ -11,10 +11,12 @@
 // (core/governance): under Needs approval a new one is held off until an
 // administrator approves it.
 //
-// A personal server may not point at this network's private addresses unless
-// its owner is an administrator: the server makes the request, so a URL aimed
-// inward would be a way past every other network rule. That is checked when
-// it is saved, and again on every connection, after the name resolves.
+// A personal server may be anywhere on this network or the internet (0.9.1376:
+// a team's own tool does its work on its own network), but never at a cloud
+// metadata address, and not on the machine gohort runs on (loopback) unless
+// its owner is an administrator: that machine holds gohort's own port and
+// services bound there so nothing else reaches them. Checked when it is
+// saved, and again on every connection, after the name resolves.
 package mcppersonal
 
 import (
@@ -292,10 +294,34 @@ func checkURL(s Server) error {
 			return fmt.Errorf("an MCP server cannot be at %s: it is a cloud metadata address, which hands out this machine's own credentials", u.Hostname())
 		}
 	}
+	if thisMachineHost(raw) && !UserIsAdmin(s.Owner) {
+		return fmt.Errorf("an MCP server of yours cannot be on the machine gohort runs on (%s): only an administrator's may reach it. Use its address on this network, or ask an administrator to add it", hostOf(raw))
+	}
 	if !strings.HasPrefix(raw, "https://") && RefuseNonPublicHost(raw) == nil {
 		return fmt.Errorf("url must be https for a server on the internet: a personal server's traffic carries its token")
 	}
 	return nil
+}
+
+// thisMachineHost reports whether raw names the machine gohort runs on:
+// localhost, a name under .localhost, or a loopback or unspecified address.
+// A name that only resolves there is caught when it is dialled
+// (sourcehooks.RecordDialer); this says so when the server is saved.
+func thisMachineHost(raw string) bool {
+	h := strings.ToLower(strings.TrimSuffix(hostOf(raw), "."))
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	return sourcehooks.ThisMachineIP(net.ParseIP(h))
+}
+
+// hostOf is raw's host, "" when it does not parse.
+func hostOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
 
 // SameOrigin reports two server addresses on the same scheme and host.
@@ -399,11 +425,15 @@ func dropClient(owner, name string) {
 }
 
 // httpClient is the client a server may use: anywhere on this network or the
-// internet but a cloud metadata address,
-// checked on the address actually dialled. No header deadline: a slow tool's
-// answer comes when it comes, and the call's context bounds it.
+// internet but a cloud metadata address, or the machine gohort runs on unless
+// its owner is an administrator, checked on the address actually dialled. No
+// header deadline: a slow tool's answer comes when it comes, and the call's
+// context bounds it.
 func httpClient(s Server) *http.Client {
-	return &http.Client{Transport: sourcehooks.StripForwarding(sourcehooks.NetworkTransport())}
+	if UserIsAdmin(s.Owner) {
+		return &http.Client{Transport: sourcehooks.StripForwarding(sourcehooks.NetworkTransport())}
+	}
+	return &http.Client{Transport: sourcehooks.StripForwarding(sourcehooks.RecordTransport())}
 }
 
 // connect opens and initializes a connection to s.

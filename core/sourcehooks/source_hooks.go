@@ -268,6 +268,49 @@ func BaseTransport(rt http.RoundTripper) *http.Transport {
 	return nil
 }
 
+// ThisMachineIP reports whether ip is the machine gohort runs on: loopback,
+// or the unspecified address, which a dial reaches as loopback.
+func ThisMachineIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsUnspecified()
+}
+
+// RecordDialer is NetworkDialer for an address someone who is not an
+// administrator chose (their own MCP server): anywhere on this network or the
+// internet but a cloud metadata address or this machine itself (loopback).
+// This machine is not "this network": its loopback holds gohort's own port and
+// services bound there because nothing else should reach them. Checked on the
+// address actually dialled, so a name that resolves to loopback is caught.
+func RecordDialer() *net.Dialer {
+	return &net.Dialer{
+		Timeout:   HTTPConnectTimeout,
+		KeepAlive: 30 * time.Second,
+		Control: func(network, address string, _ syscall.RawConn) error {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return err
+			}
+			ip := net.ParseIP(host)
+			if ip == nil || MetadataIP(ip) {
+				return fmt.Errorf("refusing to connect to the cloud metadata address %s", host)
+			}
+			if ThisMachineIP(ip) {
+				return fmt.Errorf("refusing to connect to %s: it is the machine gohort runs on, which only an administrator's server may reach", host)
+			}
+			return nil
+		},
+	}
+}
+
+// RecordTransport is the default transport dialling through RecordDialer.
+func RecordTransport() *http.Transport {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = RecordDialer().DialContext
+	return tr
+}
+
 // NetworkTransport is the default transport dialling through NetworkDialer.
 // A proxy from the environment is kept (a deployment may reach the internet
 // only through one); what the proxy dials is its own.
