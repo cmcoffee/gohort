@@ -15,6 +15,8 @@ package anvil
 
 import (
 	"net/http"
+	"net/url"
+	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appagents"
@@ -52,7 +54,24 @@ func init() {
 		// among them, on a local worker that spent minutes on each round.
 		ExactTools:   true,
 		AllowedTools: anvilCoreTools,
+		// A turn runs as the project's agent; its page is the project's.
+		RunPage: anvilRunPage,
 	})
+}
+
+// anvilRunPage is where the owner goes to a run of Anvil's agent: the
+// project's page on that conversation, which rejoins a turn in flight. A run
+// that names no project goes to Anvil's projects.
+func anvilRunPage(agentID, sessionID string) string {
+	pid := strings.TrimPrefix(agentID, anvilAgentID+":")
+	if pid == agentID || pid == "" {
+		return "/anvil/"
+	}
+	to := "/anvil/?project=" + url.QueryEscape(pid)
+	if sessionID != "" {
+		to += "&session=" + url.QueryEscape(sessionID)
+	}
+	return to
 }
 
 // anvilCoreTools are the framework's tools a coding turn keeps beside its

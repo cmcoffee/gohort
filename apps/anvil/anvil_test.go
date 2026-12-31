@@ -12,6 +12,7 @@ import (
 
 	"github.com/cmcoffee/gohort/apps/orchestrate"
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/appagents"
 	"github.com/cmcoffee/gohort/core/ui"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
@@ -2006,5 +2007,19 @@ func TestAFileIsFoundByNameInsideTheProject(t *testing.T) {
 	var T Anvil
 	if ctx := T.projectContext(Project{Kind: KindRoot, Root: main}, main); !strings.Contains(ctx, "never search outside the project (find /") {
 		t.Errorf("the assistant is not told to stay in the project:\n%s", ctx)
+	}
+}
+
+// A run of a project's agent opens that project on its conversation, where
+// the page rejoins a turn in flight; the dashboard sent it to the agents page.
+func TestAnAnvilRunOpensItsProject(t *testing.T) {
+	if got := appagents.RunPageFor(anvilAgentID+":p 1", "s/1"); got != "/anvil/?project=p+1&session=s%2F1" {
+		t.Errorf("a project's run: %q", got)
+	}
+	if got := appagents.RunPageFor(anvilAgentID+":p1", ""); got != "/anvil/?project=p1" {
+		t.Errorf("with no conversation: %q", got)
+	}
+	if got := appagents.RunPageFor(anvilAgentID, "s1"); got != "/anvil/" {
+		t.Errorf("with no project: %q", got)
 	}
 }

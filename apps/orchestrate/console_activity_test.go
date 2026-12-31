@@ -246,3 +246,30 @@ func TestAnAppAgentsRunGoesToItsApp(t *testing.T) {
 		}
 	}
 }
+
+// An app that runs its agent on a page of its own says where its runs live,
+// and both the owner's link and Go to land there: the agents page has no such
+// agent to open, and sent the owner of an app's run to the wrong app.
+func TestAnAppsRunGoesToTheAppsPage(t *testing.T) {
+	appagents.RegisterAppAgent(appagents.AppAgentSpec{ID: "app-test-pages", Name: "Pages", OwningApp: "Test", Hidden: true, Prompt: "x",
+		RunPage: func(agentID, sessionID string) string { return "/test/?item=" + agentID + "&session=" + sessionID }})
+	T := &OrchestrateApp{}
+	run := RunSnapshot{ID: "r1", AgentID: "app-test-pages:p1", SessionID: "s1"}
+	owner, goTo := T.runPlaces(run, map[string]string{})
+	if owner != "/test/?item=app-test-pages:p1&session=s1" || goTo != owner {
+		t.Errorf("an app's run: owner %q, go to %q", owner, goTo)
+	}
+	// A sub-agent it dispatched is listed under it, with no page of its own.
+	run.Depth = 1
+	if owner, goTo := T.runPlaces(run, map[string]string{}); strings.HasPrefix(owner, "/test/") || strings.HasPrefix(goTo, "/test/") {
+		t.Errorf("a nested run went to the app's page: %q %q", owner, goTo)
+	}
+	// An agent whose app says nothing goes where it always has.
+	if got := appagents.RunPageFor("app-test-curator-none", "s1"); got != "" {
+		t.Errorf("an unknown agent has a page: %q", got)
+	}
+	appagents.RegisterAppAgent(appagents.AppAgentSpec{ID: "app-test-nopage", Name: "No page", OwningApp: "Test", Prompt: "x"})
+	if got := appagents.RunPageFor("app-test-nopage:p1", "s1"); got != "" {
+		t.Errorf("an app agent with no page has one: %q", got)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/appagents"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/textutil"
 )
@@ -255,6 +256,14 @@ func agentDestination(prefix string, s RunSnapshot) string {
 // page opened Agents on an agent its picker does not offer. appOf memoizes
 // the lookup across one listing.
 func (T *OrchestrateApp) runPlaces(s RunSnapshot, appOf map[string]string) (owner, goTo string) {
+	// An app that runs its agent on a page of its own (Anvil's project, by
+	// its scoped agent) says where, and both go there: the agents page has
+	// no such agent to open.
+	if s.Depth == 0 && strings.TrimSpace(s.AgentID) != "" {
+		if to := appagents.RunPageFor(s.AgentID, s.SessionID); to != "" {
+			return to, to
+		}
+	}
 	if s.Depth == 0 && strings.TrimSpace(s.AgentID) != "" {
 		k := s.UserID + "\x00" + s.AgentID
 		slug, seen := appOf[k]

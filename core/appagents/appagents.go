@@ -16,7 +16,10 @@
 // core package — see the core dependency-graph map.
 package appagents
 
-import "sync"
+import (
+	"strings"
+	"sync"
+)
 
 // AppAgentSpec is one app-owned agent definition. ID must be stable and
 // globally unique (convention: "app-<owningapp>-<role>"). Prompt becomes the
@@ -87,6 +90,31 @@ type AppAgentSpec struct {
 	// a way off it. Read from the spec on every turn, so a per-user copy of
 	// the agent cannot lose it.
 	ExactTools bool `json:"exact_tools,omitempty"`
+	// RunPage is where the owner goes to one of this agent's runs: the
+	// app's own page for that conversation, which rejoins the run in
+	// flight. agentID is the run's (an app that scopes its agent per item
+	// runs it as "<ID>:<item>"), sessionID its conversation. Nil, or "",
+	// the run goes where any agent's does: a conversation on the agents
+	// page, which shows only agents its picker offers. Never saved.
+	RunPage func(agentID, sessionID string) string `json:"-"`
+}
+
+// RunPageFor is where the owner goes to a run of agentID in sessionID, as
+// its app agent's RunPage says, or "" when none does.
+// agentID may be an app's scoped id, "<ID>:<item>".
+func RunPageFor(agentID, sessionID string) string {
+	mu.RLock()
+	s, ok := specs[agentID]
+	if !ok {
+		if i := strings.IndexByte(agentID, ':'); i > 0 {
+			s, ok = specs[agentID[:i]]
+		}
+	}
+	mu.RUnlock()
+	if !ok || s.RunPage == nil {
+		return ""
+	}
+	return s.RunPage(agentID, sessionID)
 }
 
 // Dispatch modes for AppAgentSpec.DispatchMode. Spelled here so a spec need not
