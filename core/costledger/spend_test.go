@@ -229,3 +229,41 @@ func TestUntaggedCallsAreCountedAndToldOnceADay(t *testing.T) {
 		t.Errorf("told %q, want each person once today", got)
 	}
 }
+
+// panicStore is a store whose writes panic, as a broken one might.
+type panicStore struct{ memStore }
+
+func (s *panicStore) Set(table, key string, v interface{}) { panic("store broke") }
+
+// A store that panics part way through a charge or an untagged note does not
+// keep the ledger's lock: once the panic is recovered (the HTTP server does),
+// the next charge goes through instead of waiting forever, and so does every
+// model call behind it.
+func TestAPanickingStoreDoesNotHoldTheLedger(t *testing.T) {
+	prev := ledgerDB()
+	t.Cleanup(func() { SetCostLedgerDB(prev) })
+	ctx := WithSpender(context.Background(), Spender{Person: "alice"})
+	recovered := func(f func()) {
+		defer func() { recover() }()
+		f()
+	}
+	broken := &panicStore{memStore{m: map[string][]byte{}}}
+	working := &memStore{m: map[string][]byte{}}
+	done := make(chan PersonSpend, 1)
+	go func() {
+		SetCostLedgerDB(broken)
+		recovered(func() { Charge(ctx, "model:x", 1) })
+		recovered(func() { NoteUntagged("alice", "no key") })
+		SetCostLedgerDB(working)
+		NoteUntagged("alice", "no key")
+		done <- Charge(ctx, "model:x", 2)
+	}()
+	select {
+	case row := <-done:
+		if row.Total != 2 {
+			t.Errorf("the charge after the panic: %+v", row)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the ledger's lock was still held after a panic in the store")
+	}
+}

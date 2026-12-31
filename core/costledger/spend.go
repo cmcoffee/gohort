@@ -115,14 +115,26 @@ func Charge(ctx context.Context, source string, usd float64) PersonSpend {
 	if s.Person == "" || usd <= 0 {
 		return PersonSpend{}
 	}
+	row, cap, warn := charge(s, source, usd)
+	if warn && OnWarn != nil {
+		go OnWarn(s.Person, row.Total, cap)
+	}
+	return row
+}
+
+// charge is Charge's write, under spendMu: the person's month with usd added,
+// their cap, and whether this charge crossed 80% of it. The lock is released
+// by defer, so a store that panics part way leaves it free for every call
+// after.
+func charge(s Spender, source string, usd float64) (row PersonSpend, cap float64, warn bool) {
 	spendMu.Lock()
+	defer spendMu.Unlock()
 	db := ledgerDB()
 	if db == nil {
-		spendMu.Unlock()
-		return PersonSpend{}
+		return PersonSpend{}, 0, false
 	}
 	month := ThisMonth()
-	row := spentIn(db, month, s.Person)
+	row = spentIn(db, month, s.Person)
 	before := row.Total
 	row.Total += usd
 	add := func(m *map[string]float64, k string) {
@@ -137,17 +149,13 @@ func Charge(ctx context.Context, source string, usd float64) PersonSpend {
 	add(&row.Agents, s.Agent)
 	add(&row.Keys, s.Key)
 	add(&row.Sources, source)
-	cap := personCap(db, s.Person)
-	warn := cap > 0 && !row.Warned && before < 0.8*cap && row.Total >= 0.8*cap
+	cap = personCap(db, s.Person)
+	warn = cap > 0 && !row.Warned && before < 0.8*cap && row.Total >= 0.8*cap
 	if warn {
 		row.Warned = true
 	}
 	db.Set(spendTable, month+"|"+s.Person, row)
-	spendMu.Unlock()
-	if warn && OnWarn != nil {
-		go OnWarn(s.Person, row.Total, cap)
-	}
-	return row
+	return row, cap, warn
 }
 
 // Spent is what person spent in month.
@@ -362,15 +370,18 @@ func NoteUntagged(person, reason string) {
 	now := time.Now()
 	k := Month(now) + "|" + person
 	day := now.In(time.Local).Format("2006-01-02")
-	spendMu.Lock()
-	var u Untagged
-	db.Get(untaggedTable, k, &u)
-	u.Person, u.Reason, u.Last = person, reason, now
-	u.Calls++
-	tell := u.Told != day
-	u.Told = day
-	db.Set(untaggedTable, k, u)
-	spendMu.Unlock()
+	tell := func() bool {
+		spendMu.Lock()
+		defer spendMu.Unlock()
+		var u Untagged
+		db.Get(untaggedTable, k, &u)
+		u.Person, u.Reason, u.Last = person, reason, now
+		u.Calls++
+		tell := u.Told != day
+		u.Told = day
+		db.Set(untaggedTable, k, u)
+		return tell
+	}()
 	if tell && OnUntagged != nil {
 		OnUntagged(person, reason)
 	}
