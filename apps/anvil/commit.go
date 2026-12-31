@@ -22,6 +22,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/agenthost"
 	"github.com/cmcoffee/gohort/core/assist"
+	"github.com/cmcoffee/gohort/core/checkrun"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 )
 
@@ -56,6 +57,9 @@ func (c *toolCtx) commitTool() AgentToolDef {
 			line, n := pendingLine(c.base)
 			if n == 0 {
 				return "", fmt.Errorf("nothing differs from the last commit, so there is nothing to commit")
+			}
+			if why := c.gate(ctx, checkrun.AtCommit, true); why != "" {
+				return "", fmt.Errorf("%s", why)
 			}
 			if err := commitCheckout(c.base, c.user, msg); err != nil {
 				return "", fmt.Errorf("the commit failed: %w", err)

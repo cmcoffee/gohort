@@ -42,6 +42,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/checkrun"
 )
 
 // projectTable holds Project records. The same table name is used in two
@@ -135,6 +136,12 @@ type Project struct {
 	// Empty: no check. CheckManual runs it only when the agent asks.
 	CheckCommand string `json:"check_command,omitempty"`
 	CheckManual  bool   `json:"check_manual,omitempty"`
+	// Checks are the stages that run after the check, in order, each only
+	// when every one before it passed, each gating the moment it names: the
+	// end of a turn, a commit, a push (checks.go). The check above stays
+	// the first stage, so a project saved before there was a list, or read
+	// by a binary from before it, runs as it always did.
+	Checks []checkrun.Stage `json:"checks,omitempty"`
 
 	// Owner is the username whose store holds a clone project. Empty for
 	// root projects, which belong to the deployment rather than a person.

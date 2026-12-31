@@ -11,6 +11,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/agenthost"
+	"github.com/cmcoffee/gohort/core/checkrun"
 )
 
 // checkCtx is a turn on a project whose check passes once ok.txt exists,
@@ -116,7 +117,7 @@ func TestThereIsNoCheckWithoutACommandOrForAReader(t *testing.T) {
 // page updates one card rather than stacking two.
 func TestACheckRunShowsRunningThenItsOutcome(t *testing.T) {
 	c, cards := checkCtx(t, Project{CheckCommand: "echo building; exit 3"})
-	c.runCheck(context.Background())
+	c.runStages(context.Background(), c.project.stages(), checkrun.AtRequest)
 	if len(*cards) != 2 {
 		t.Fatalf("%d cards", len(*cards))
 	}

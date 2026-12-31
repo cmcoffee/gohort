@@ -176,6 +176,11 @@ func (T *Anvil) Routes() {
 		"DELETE": jsonapi.Delete(T.DB, T.handleProjectDelete),
 	}.Serve)
 	T.HandleFunc("/api/project/{id}/status", jsonapi.Methods{"GET": jsonapi.Get(T.DB, T.handleProjectStatus)}.Serve)
+	// The project's checks: the run going or the last, Run checks, Stop
+	// (checks_live.go).
+	T.HandleFunc("/api/project/{id}/checks", jsonapi.Methods{"GET": jsonapi.Get(T.DB, T.handleChecksState)}.Serve)
+	T.HandleFunc("/api/project/{id}/checks/run", jsonapi.Post(T.DB, T.handleChecksRun))
+	T.HandleFunc("/api/project/{id}/checks/stop", jsonapi.Post(T.DB, T.handleChecksStop))
 	T.HandleFunc("/api/project/{id}/worktree", jsonapi.Methods{"GET": jsonapi.Get(T.DB, T.handleWorktree)}.Serve)
 	T.HandleFunc("/api/project/{id}/deepen", jsonapi.Post(T.DB, T.handleDeepen))
 	T.HandleFunc("/api/project/{id}/patch", T.handleDownloadChanges)

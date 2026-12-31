@@ -29,8 +29,8 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
-	"github.com/cmcoffee/gohort/core/agenthost"
 	"github.com/cmcoffee/gohort/core/bgrun"
+	"github.com/cmcoffee/gohort/core/checkrun"
 	"github.com/cmcoffee/gohort/core/sandbox"
 )
 
@@ -140,17 +140,9 @@ func (c *toolCtx) sandboxedTee(ctx context.Context, command string, timeout time
 	return sandbox.RunSandboxedShellIn(ctx, spec)
 }
 
-// checkOutcome is how one run of the check went.
-type checkOutcome struct {
-	ok       bool
-	output   string // the end of it, at most maxCheckOutput
-	took     time.Duration
-	timedOut bool
-}
-
-// hasCheck reports whether the agent may run this project's check.
+// hasCheck reports whether the agent may run this project's checks.
 func (c *toolCtx) hasCheck() bool {
-	return strings.TrimSpace(c.project.CheckCommand) != "" && !c.readOnly
+	return len(c.project.stages()) > 0 && !c.readOnly
 }
 
 // markEdited records that the tree changed since the check last passed.
@@ -199,58 +191,6 @@ func (c *toolCtx) lastCtx() context.Context {
 	return c.turnCtx
 }
 
-// runCheck runs the check, showing it on the page while it runs and how it
-// ended after. A pass clears the edited mark.
-func (c *toolCtx) runCheck(ctx context.Context) checkOutcome {
-	command := strings.TrimSpace(c.project.CheckCommand)
-	c.checkMu.Lock()
-	c.checkSeq++
-	id := fmt.Sprintf("anvil-check-%s-%d", c.sessionID, c.checkSeq)
-	c.checkMu.Unlock()
-	start := time.Now()
-	c.publishCheck(id, command, "running", "", start, 0)
-	res := c.sandboxed(ctx, command, checkTimeout)
-	o := checkOutcome{
-		ok:       res.Err == nil && !res.TimedOut,
-		output:   tailOutput(res.Output, maxCheckOutput),
-		took:     time.Since(start),
-		timedOut: res.TimedOut,
-	}
-	if res.Err != nil && strings.TrimSpace(o.output) == "" {
-		o.output = res.Err.Error()
-	}
-	state := "passed"
-	if !o.ok {
-		state = "failed"
-	}
-	c.publishCheck(id, command, state, o.output, start, o.took)
-	if o.ok {
-		c.checkMu.Lock()
-		c.editedSinceCheck = false
-		c.checkMu.Unlock()
-	}
-	return o
-}
-
-// publishCheck puts the check's card in the conversation, or updates it.
-func (c *toolCtx) publishCheck(id, command, state, output string, start time.Time, took time.Duration) {
-	if c.emitBlock == nil {
-		return
-	}
-	c.emitBlock(agenthost.Block{
-		Type:  checkBlock,
-		ID:    id,
-		Title: command,
-		Text:  state,
-		Data: map[string]string{
-			"state":   state,
-			"output":  output,
-			"started": start.UTC().Format(time.RFC3339),
-			"took":    fmt.Sprintf("%.0f", took.Seconds()),
-		},
-	})
-}
-
 // finishCheck is the turn's condition on ending (agenthost.Publisher's
 // FinishCheck): after the agent's edits, the check has to pass, or the reply
 // goes back with what failed. Nothing is run when nothing was edited, when
@@ -261,49 +201,82 @@ func (c *toolCtx) publishCheck(id, command, state, output string, start time.Tim
 // is read first: a passing check clears it.
 func (c *toolCtx) finishCheck(string) string {
 	edited := c.edited()
-	if c.hasCheck() && !c.project.CheckManual && edited {
-		if o := c.runCheck(c.lastCtx()); !o.ok {
-			return checkFailedNote(c.project.CheckCommand, o)
+	if c.hasCheck() && edited {
+		// A command on the host the assistant may not run is left out: it
+		// is not the assistant's to fix, and the person's commit runs it.
+		if stages, _ := c.forAssistant(gating(c.project.stages(), checkrun.AtTurn)); len(stages) > 0 {
+			if r := c.runStages(c.lastCtx(), stages, checkrun.AtTurn); r.State == checkrun.Failed {
+				return c.checksFailedNote(r, stages)
+			}
 		}
 	}
 	return c.appFinish(edited)
 }
 
-// checkFailedNote is what the agent is told when its turn ends on a failing
-// check.
-func checkFailedNote(command string, o checkOutcome) string {
-	what := "fails"
-	if o.timedOut {
-		what = fmt.Sprintf("did not finish within %s", checkTimeout)
-	}
-	return fmt.Sprintf("Before you finish: this project's check (%s) %s after your changes.\n\n%s\n\n"+
-		"Fix what it reports and run the check tool again. If you cannot make it pass, say plainly in your reply what still fails and why.",
-		strings.TrimSpace(command), what, o.output)
-}
-
-// checkTool runs the project's check on request.
+// checkTool runs the project's checks on request: those the end of a turn
+// waits on and those that run only when asked, or with all every one. For a
+// project with one check it reads as it always has.
 func (c *toolCtx) checkTool() AgentToolDef {
-	command := strings.TrimSpace(c.project.CheckCommand)
+	all := c.project.stages()
+	working := whileWorking(all)
+	params := map[string]ToolParam{}
+	var desc string
+	if len(all) == 1 && all[0].Kind == checkrun.KindCommand {
+		desc = "Run this project's check (" + all[0].Command + "): its build and tests, in the sandbox. " +
+			"Run it after a change and before you say the work is done; a change is not finished while the check fails."
+	} else {
+		var names []string
+		for _, s := range working {
+			names = append(names, s.Name)
+		}
+		desc = "Run this project's checks (" + strings.Join(names, ", ") + "), in order, each only when the one before it passed. " +
+			"Run them after a change and before you say the work is done; a change is not finished while a check fails."
+		if len(working) < len(all) {
+			var later []string
+			for _, s := range all {
+				if !s.Gates(checkrun.AtTurn) && s.Moment() != checkrun.AtRequest {
+					later = append(later, s.Name)
+				}
+			}
+			desc += " With all, also those that wait for a commit or a push (" + strings.Join(later, ", ") + ")."
+			params["all"] = ToolParam{Type: "boolean", Description: "Also run the checks that wait for a commit or a push."}
+		}
+	}
 	return AgentToolDef{
 		Tool: Tool{
-			Name: "check",
-			Description: "Run this project's check (" + command + "): its build and tests, in the sandbox. " +
-				"Run it after a change and before you say the work is done; a change is not finished while the check fails.",
-			Parameters: map[string]ToolParam{},
-			Caps:       []Capability{CapExecute},
+			Name:        "check",
+			Description: desc,
+			Parameters:  params,
+			Caps:        []Capability{CapExecute},
 		},
-		Handler: func(ctx context.Context, _ map[string]any) (string, error) {
-			o := c.runCheck(ctx)
-			secs := o.took.Round(time.Second)
-			if o.ok {
-				return fmt.Sprintf("The check passed (%s) in %s.\n%s", command, secs, tailOutput(o.output, 1500)), nil
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			stages := working
+			if b, _ := args["all"].(bool); b {
+				stages = all
 			}
-			if o.timedOut {
-				return fmt.Sprintf("The check did not finish within %s (%s):\n%s", checkTimeout, command, o.output), nil
+			run, held := c.forAssistant(stages)
+			if len(run) == 0 {
+				return runSummary(checkrun.Run{State: checkrun.Passed}, held), nil
 			}
-			return fmt.Sprintf("The check failed (%s) after %s:\n%s", command, secs, o.output), nil
+			r := c.runStages(ctx, run, checkrun.AtRequest)
+			if len(all) == 1 && len(r.Stages) == 1 {
+				return oneCheckResult(all[0].Command, r.Stages[0]), nil
+			}
+			return runSummary(r, held), nil
 		},
 	}
+}
+
+// oneCheckResult is the check tool's result for a project with one check.
+func oneCheckResult(command string, s checkrun.Result) string {
+	secs := time.Duration(s.Took * float64(time.Second)).Round(time.Second)
+	switch {
+	case s.State == checkrun.Passed:
+		return fmt.Sprintf("The check passed (%s) in %s.\n%s", command, secs, tailOutput(s.Output, 1500))
+	case strings.HasPrefix(s.Output, "Did not finish within"):
+		return fmt.Sprintf("The check did not finish in time (%s):\n%s", command, s.Output)
+	}
+	return fmt.Sprintf("The check %s (%s) after %s:\n%s", s.State, command, secs, s.Output)
 }
 
 // tailOutput is the end of s, at most n bytes, cut at a line.

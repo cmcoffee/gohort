@@ -29,6 +29,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/checkrun"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/sandbox"
 	"github.com/cmcoffee/gohort/core/ui"
@@ -235,7 +236,7 @@ func pendingLine(base string) (string, int) {
 // commitForm is the workspace's Commit dialog for p.
 func commitForm(p Project) ui.FormPanel {
 	api := "api/project/" + p.ID + "/commit"
-	return ui.FormPanel{
+	f := ui.FormPanel{
 		Source: api, PostURL: api,
 		SubmitLabel: "Commit", BusyLabel: "Committing...", OnSuccess: "anvil_git_done",
 		// ✨ Draft message: written from the changes, into the message
@@ -249,6 +250,8 @@ func commitForm(p Project) ui.FormPanel {
 				Help:        "Everything that differs from the last commit is committed, new files included, except what the project's .gitignore leaves out."},
 		},
 	}
+	checksProgress(&f, p, checkrun.AtCommit)
+	return f
 }
 
 func (T *Anvil) handleCommitState(c *jsonapi.Call) (any, error) {
@@ -268,7 +271,8 @@ func (T *Anvil) handleCommitState(c *jsonapi.Call) (any, error) {
 }
 
 func (T *Anvil) handleCommit(c *jsonapi.Call, in struct {
-	Message string `json:"message"`
+	Message    string `json:"message"`
+	SkipChecks bool   `json:"skip_checks"`
 }) (any, error) {
 	p, err := T.projectOf(c)
 	if err != nil {
@@ -289,10 +293,23 @@ func (T *Anvil) handleCommit(c *jsonapi.Call, in struct {
 	if n == 0 {
 		return nil, jsonapi.Status(http.StatusConflict, "nothing differs from the last commit, so there is nothing to commit")
 	}
+	// The checks a commit waits on. On a context of their own: a person who
+	// closes the dialog has still asked for the commit, made once they pass.
+	done := committedLine(n)
+	if in.SkipChecks && len(gating(p.stages(), checkrun.AtCommit)) > 0 {
+		skipChecks(p, c.User, checkrun.AtCommit)
+		msg += checksSkippedNote
+		done += " The checks were skipped."
+	} else {
+		tc := &toolCtx{project: p, base: base, user: c.User, isAdmin: callerIsAdmin(c.R), sessionID: "page"}
+		if why := tc.gate(context.WithoutCancel(c.R.Context()), checkrun.AtCommit, false); why != "" {
+			return nil, jsonapi.Status(http.StatusConflict, "Not committed: "+why)
+		}
+	}
 	if err := commitCheckout(base, c.User, msg); err != nil {
 		return nil, jsonapi.Status(http.StatusInternalServerError, err.Error())
 	}
-	return map[string]any{"ok": true, "message": committedLine(n)}, nil
+	return map[string]any{"ok": true, "message": done}, nil
 }
 
 func commitMessage(raw string) (string, error) {
@@ -318,7 +335,7 @@ func committedLine(n int) string {
 // publishForm is the workspace's Publish dialog for p.
 func publishForm(p Project) ui.FormPanel {
 	api := "api/project/" + p.ID + "/publish"
-	return ui.FormPanel{
+	f := ui.FormPanel{
 		Source: api, PostURL: api,
 		SubmitLabel: "Push", BusyLabel: "Pushing...", SlowText: "Still pushing.", OnSuccess: "anvil_git_done",
 		Fields: []ui.FormField{
@@ -334,6 +351,8 @@ func publishForm(p Project) ui.FormPanel {
 				Placeholder: "A commit message for them; leave blank to push only what is committed"},
 		},
 	}
+	checksProgress(&f, p, checkrun.AtPublish)
+	return f
 }
 
 func (T *Anvil) handlePublishState(c *jsonapi.Call) (any, error) {
@@ -383,6 +402,7 @@ type publishIn struct {
 	PushBranch string `json:"push_branch"`
 	PushToken  string `json:"push_token"`
 	Message    string `json:"message"`
+	SkipChecks bool   `json:"skip_checks"`
 }
 
 func (T *Anvil) handlePublish(c *jsonapi.Call, in publishIn) (any, error) {
@@ -412,6 +432,17 @@ func (T *Anvil) handlePublish(c *jsonapi.Call, in publishIn) (any, error) {
 	if run.token == "" && sameHost(run.url, p.PushURL) {
 		run.token = p.PushToken
 	}
+	// The checks a push waits on, which include a commit's: before the
+	// commit this push may make, and before anything is sent.
+	skipped := in.SkipChecks && len(gating(p.stages(), checkrun.AtPublish)) > 0
+	if skipped {
+		skipChecks(p, user, checkrun.AtPublish)
+	} else {
+		tc := &toolCtx{project: p, base: base, user: user, isAdmin: isAdmin, sessionID: "page"}
+		if why := tc.gate(context.WithoutCancel(c.R.Context()), checkrun.AtPublish, false); why != "" {
+			return nil, jsonapi.Status(http.StatusConflict, "Not pushed: "+why)
+		}
+	}
 	// The push outlives a closed page: stopped halfway, a remote is left
 	// with whatever had arrived.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.R.Context()), pushTimeout)
@@ -426,6 +457,9 @@ func (T *Anvil) handlePublish(c *jsonapi.Call, in publishIn) (any, error) {
 			if err != nil {
 				return nil, err
 			}
+			if skipped {
+				msg += checksSkippedNote
+			}
 			if err := commitCheckout(base, user, msg); err != nil {
 				return nil, jsonapi.Status(http.StatusInternalServerError, err.Error())
 			}
@@ -438,6 +472,9 @@ func (T *Anvil) handlePublish(c *jsonapi.Call, in publishIn) (any, error) {
 	p.PushURL, p.PushBranch, p.PushToken, p.PushedAt = run.url, run.branch, run.token, time.Now().UTC()
 	T.saveProject(c.UDB, p)
 	msg := committed + "Pushed " + run.branch + " to " + run.url + "."
+	if skipped {
+		msg += " The checks were skipped."
+	}
 	if _, n := pendingLine(base); n > 0 {
 		msg += fmt.Sprintf(" %d uncommitted file(s) were not sent.", n)
 	}
