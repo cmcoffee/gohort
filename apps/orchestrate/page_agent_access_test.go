@@ -17,6 +17,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appagents"
 	"github.com/cmcoffee/gohort/core/sandbox"
+	"github.com/cmcoffee/gohort/core/ui"
 )
 
 func accessRowsFor(t *testing.T, app *OrchestrateApp, id, view string) []map[string]any {
@@ -279,4 +280,131 @@ func TestPendingRequestsAreCardsWithTheirDetails(t *testing.T) {
 			t.Errorf("%s lists pending requests its own way", f)
 		}
 	}
+}
+
+// An app whose agent has no page of its own sets the agent's model for the
+// person: the lead level, the reasoning and Private, stored on their copy so
+// the turn reads them, with the levels the deployment cannot run refused.
+func TestAnAppSetsItsAgentsModel(t *testing.T) {
+	orch, udb, user := newTestOrchestrate(t)
+	pinRootDB(t)
+	const appID = "app-modeltest"
+	appagents.RegisterAppAgent(appagents.AppAgentSpec{ID: appID, Name: "Modeller", Hidden: true, Prompt: "you build"})
+	plain := AgentRecord{ID: "ag-plain-model", Name: "Plain", Owner: user, OrchestratorPrompt: "you help"}
+	if _, err := saveAgent(udb, plain); err != nil {
+		t.Fatal(err)
+	}
+	reload := func() AgentRecord { r, _ := loadAgent(udb, appID); return r }
+	field := func(name string) (fieldView, bool) {
+		for _, f := range orch.AppAgentModelFields(user, appID) {
+			if f.Field == name {
+				return fieldView{Type: f.Type, ShowWhen: f.ShowWhen, Values: optionValues(f.Options)}, true
+			}
+		}
+		return fieldView{}, false
+	}
+
+	// No lead model: the scale is hidden and no lead level is taken.
+	prevWorker, prevLead := SharedWorkerLLM(), SharedLeadLLM()
+	t.Cleanup(func() { SetSharedLLMs(prevWorker, prevLead) })
+	SetSharedLLMs(&FakeLLM{}, nil)
+	if f, _ := field("lead_use"); f.Type != "hidden" {
+		t.Fatalf("with no lead model the scale must be hidden, got %+v", f)
+	}
+	if err := orch.SetAppAgentModel(user, appID, AppAgentModel{LeadUse: leadUseHybrid}); err == nil || !strings.Contains(err.Error(), "no lead") {
+		t.Fatalf("a lead level with no lead model must be refused, got %v", err)
+	}
+
+	// A lead: the scale shows every level but Lead orchestrates, and hides
+	// while Private is on.
+	lead := &FakeLLM{}
+	SetSharedLLMs(&FakeLLM{}, lead)
+	orch.LLM, orch.LeadLLM = &FakeLLM{}, lead
+	f, ok := field("lead_use")
+	if !ok || f.Type == "hidden" {
+		t.Fatalf("with a lead model the scale must show, got %+v", f)
+	}
+	for _, want := range []string{leadUseOff, leadUseHybrid, leadUseLead} {
+		if !strings.Contains(f.Values, want+",") {
+			t.Errorf("the scale is missing %q: %s", want, f.Values)
+		}
+	}
+	if strings.Contains(f.Values, leadUsePlan+",") {
+		t.Errorf("Lead orchestrates must not be offered on an app agent: %s", f.Values)
+	}
+	if f.ShowWhen != "!force_private" {
+		t.Errorf("the scale must hide while Private is on, ShowWhen=%q", f.ShowWhen)
+	}
+	for _, name := range []string{"force_private", "reasoning"} {
+		if _, ok := field(name); !ok {
+			t.Errorf("the %s control is missing", name)
+		}
+	}
+
+	// Hybrid and High are stored on the person's copy, and the turn's record
+	// carries them.
+	if err := orch.SetAppAgentModel(user, appID, AppAgentModel{LeadUse: leadUseHybrid, Reasoning: "high"}); err != nil {
+		t.Fatal(err)
+	}
+	if r := reload(); !r.LeadReview || r.LeadModel || r.Effort != "high" {
+		t.Fatalf("hybrid/high not stored: review=%v lead=%v effort=%q", r.LeadReview, r.LeadModel, r.Effort)
+	}
+	if m, _ := orch.AppAgentModel(user, appID); m.LeadUse != leadUseHybrid || m.Reasoning != "high" || m.ForcePrivate {
+		t.Fatalf("read back %+v", m)
+	}
+	a, ok := orch.LookupAppAgent(user, appID)
+	if rec := appRecord(a); !ok || !rec.LeadReview || rec.Effort != "high" {
+		t.Fatalf("the turn's record must carry the settings: %+v", rec)
+	}
+
+	if err := orch.SetAppAgentModel(user, appID, AppAgentModel{LeadUse: leadUseLead}); err != nil || !reload().LeadModel {
+		t.Fatalf("Lead only not stored: %v", err)
+	}
+	for _, bad := range []AppAgentModel{{LeadUse: leadUsePlan}, {LeadUse: "sometimes"}, {Reasoning: "sometimes"}} {
+		if err := orch.SetAppAgentModel(user, appID, bad); err == nil {
+			t.Errorf("%+v must be refused", bad)
+		}
+	}
+	if err := orch.SetAppAgentModel(user, plain.ID, AppAgentModel{LeadUse: leadUseLead}); err == nil {
+		t.Error("an agent that is not an app's must be refused")
+	}
+	setDeploymentSetting(RootDB, deploymentMaximum, defaultConsultLead, settingOff)
+	if err := orch.SetAppAgentModel(user, appID, AppAgentModel{LeadUse: leadUseConsult}); err == nil || !strings.Contains(err.Error(), "consultant") {
+		t.Errorf("consulting turned off must refuse the consultant level, got %v", err)
+	}
+
+	// Private is the person's own, kept on their copy, and turns off again.
+	if err := orch.SetAppAgentModel(user, appID, AppAgentModel{LeadUse: leadUseLead, ForcePrivate: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !reload().ForcePrivate {
+		t.Fatal("the person's Private must be kept on their copy")
+	}
+	if m, _ := orch.AppAgentModel(user, appID); !m.ForcePrivate {
+		t.Fatal("Private must read back")
+	}
+
+	// The lead goes away: the level already held still saves, so the form
+	// sending back what it loaded is not refused.
+	SetSharedLLMs(&FakeLLM{}, nil)
+	orch.LeadLLM = nil
+	if err := orch.SetAppAgentModel(user, appID, AppAgentModel{LeadUse: leadUseLead, ForcePrivate: false}); err != nil {
+		t.Fatalf("the level already held must still save: %v", err)
+	}
+	if reload().ForcePrivate {
+		t.Fatal("Private must turn off again")
+	}
+}
+
+// fieldView is the part of a field the test reads.
+type fieldView struct {
+	Type, ShowWhen, Values string
+}
+
+func optionValues(opts []ui.SelectOption) string {
+	var b strings.Builder
+	for _, o := range opts {
+		b.WriteString(o.Value + ",")
+	}
+	return b.String()
 }

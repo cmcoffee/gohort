@@ -251,6 +251,12 @@ func (T *Anvil) Routes() {
 		"GET":  jsonapi.Get(T.DB, T.handleNetworkSetting),
 		"POST": jsonapi.Post(T.DB, T.handleNetworkSave),
 	}.Serve)
+	// Which model does Anvil's work and how hard it reasons, for all of this
+	// person's projects.
+	T.HandleFunc("/api/model", jsonapi.Methods{
+		"GET":  jsonapi.Get(T.DB, T.handleModelSetting),
+		"POST": jsonapi.Post(T.DB, T.handleModelSave),
+	}.Serve)
 	T.HandleFunc("/api/eval/progress", jsonapi.Methods{"GET": jsonapi.Get(T.DB, T.handleEvalProgress)}.Serve)
 	T.HandleFunc("/api/eval/stop", jsonapi.Post(T.DB, T.handleEvalStop))
 	T.HandleFunc("/api/eval/runs", jsonapi.Methods{"GET": jsonapi.Get(T.DB, T.handleEvalRunList)}.Serve)

@@ -1456,6 +1456,24 @@ func leadUseField(show bool, rec AgentRecord) ui.FormField {
 // blank record standing in for "no agent-level override", so the label cannot
 // drift from the behaviour it describes.
 
+// reasoningModeField is the one choice over Think and Effort
+// (applyReasoning), on an agent's page and on an app's settings for its own
+// agent.
+func reasoningModeField() ui.FormField {
+	return ui.FormField{Field: "reasoning", Type: "select", Label: "Mode",
+		Options: []ui.SelectOption{
+			{Value: "", Label: "Default: follow the deployment routing (" + currentAutoThinkLabel() + ")"},
+			{Value: "max", Label: "Max"},
+			{Value: "xhigh", Label: "Extra high"},
+			{Value: "high", Label: "High"},
+			{Value: "medium", Label: "Medium"},
+			{Value: "low", Label: "Low"},
+			{Value: "off", Label: "Off: no reasoning (faster)"},
+		},
+		Help:   "Whether this agent reasons before it answers, and how hard.",
+		Detail: "Each model gets its own dial for the level: Claude's effort setting, OpenAI's reasoning effort, or a thinking budget sized for local models. The admin's maximum effort for the model tier still caps it.\n\nReasoning helps planners and synthesizers; Off suits fast lookups, transformers and routers. Default reasons unless the deployment routing is set otherwise; a new sub-agent starts Off."}
+}
+
 func currentAutoThinkLabel() string {
 	if resolveDispatchThink(AgentRecord{}) {
 		return "currently reasoning ON"
@@ -1511,18 +1529,7 @@ func (T *OrchestrateApp) budgetReasoningFields(editRec AgentRecord, leadModelLoc
 		// One choice over Think and Effort (applyReasoning): a set effort
 		// already decides whether the agent reasons, so two controls had
 		// Effort Off and Think Off doing the same thing.
-		{Field: "reasoning", Type: "select", Label: "Mode",
-			Options: []ui.SelectOption{
-				{Value: "", Label: "Default: follow the deployment routing (" + currentAutoThinkLabel() + ")"},
-				{Value: "max", Label: "Max"},
-				{Value: "xhigh", Label: "Extra high"},
-				{Value: "high", Label: "High"},
-				{Value: "medium", Label: "Medium"},
-				{Value: "low", Label: "Low"},
-				{Value: "off", Label: "Off: no reasoning (faster)"},
-			},
-			Help:   "Whether this agent reasons before it answers, and how hard.",
-			Detail: "Each model gets its own dial for the level: Claude's effort setting, OpenAI's reasoning effort, or a thinking budget sized for local models. The admin's maximum effort for the model tier still caps it.\n\nReasoning helps planners and synthesizers; Off suits fast lookups, transformers and routers. Default reasons unless the deployment routing is set otherwise; a new sub-agent starts Off."},
+		reasoningModeField(),
 		// Shown while reasoning can be on.
 		{Field: "think_budget", Type: "number", Label: "Think budget (tokens)", Min: 0, Max: 32768,
 			ShowWhen:    "reasoning:!off",

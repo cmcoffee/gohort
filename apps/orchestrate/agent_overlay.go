@@ -132,16 +132,21 @@ func resolveSeedShadow(seed, shadow AgentRecord) AgentRecord {
 	out.Updated = shadow.Updated
 	out.OverriddenFields = fields
 	out.OverlayRev = shadow.OverlayRev
-	return ratchetAppAgentPrivacy(seed, out)
+	return ratchetAppAgentPrivacy(seed, shadow, out)
 }
 
 // ratchetAppAgentPrivacy keeps ForcePrivate framework-owned in one direction
 // only. A spec that declares itself private must reach a stale shadow, and a
 // spec that does not must never clear a flag the user turned on for their own
 // copy. Privacy ratchets up.
-func ratchetAppAgentPrivacy(seed, out AgentRecord) AgentRecord {
+//
+// The user's flag is read from the stored row, not from out: force_private
+// is framework-owned, so the overlay hands out the spec's value, and reading
+// out here dropped the user's choice (an app's settings for its own agent
+// set it, SetAppAgentModel).
+func ratchetAppAgentPrivacy(seed, shadow, out AgentRecord) AgentRecord {
 	if _, isApp := appagents.AppAgentByID(out.ID); isApp {
-		out.ForcePrivate = out.ForcePrivate || seed.ForcePrivate
+		out.ForcePrivate = shadow.ForcePrivate || seed.ForcePrivate
 	}
 	return out
 }

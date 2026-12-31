@@ -29,6 +29,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/apphandlers"
+	"github.com/cmcoffee/gohort/core/effort"
 	"github.com/cmcoffee/gohort/core/ui"
 )
 
@@ -1434,4 +1435,104 @@ func (ap *accessPage) ownLoginWarning() []ui.Section {
 			Invalidate: []string{ap.patchURL},
 		},
 	}}
+}
+
+// AppAgentModel is a person's model settings for their copy of an app agent,
+// the same three an agent's own page sets: how much of each turn the lead
+// does (lead_use), how hard it reasons (reasoning), and whether it is held
+// Private. An app whose agent has no page of its own (Anvil) shows them on
+// its settings; they are stored on the person's copy like every agent's, so
+// the turn, the lead's privacy gate and Private mode read them unchanged.
+type AppAgentModel struct {
+	LeadUse      string `json:"lead_use"`
+	Reasoning    string `json:"reasoning"`
+	ForcePrivate bool   `json:"force_private"`
+}
+
+// appAgentCopy is owner's copy of the app agent agentID and the store it is
+// kept in.
+func (T *OrchestrateApp) appAgentCopy(owner, agentID string) (Database, AgentRecord, bool) {
+	if T == nil || T.DB == nil || owner == "" || !isAppAgent(agentID) {
+		return nil, AgentRecord{}, false
+	}
+	udb := UserDB(T.DB, owner)
+	rec, ok := loadAgent(udb, agentID)
+	return udb, rec, ok
+}
+
+// AppAgentModel is owner's model settings for the app agent agentID.
+func (T *OrchestrateApp) AppAgentModel(owner, agentID string) (AppAgentModel, bool) {
+	_, rec, ok := T.appAgentCopy(owner, agentID)
+	if !ok {
+		return AppAgentModel{}, false
+	}
+	return AppAgentModel{LeadUse: leadUseOf(RootDB, rec), Reasoning: reasoningOf(rec), ForcePrivate: rec.ForcePrivate}, true
+}
+
+// SetAppAgentModel records owner's model settings for their copy of the app
+// agent agentID. A lead level the page does not offer is refused rather than
+// stored: one this deployment cannot run (no lead model, consulting turned
+// off) and Lead orchestrates (see AppAgentModelFields). The level already
+// held is accepted as it is, so a form sending back what it loaded saves even
+// after the deployment changed under it.
+func (T *OrchestrateApp) SetAppAgentModel(owner, agentID string, m AppAgentModel) error {
+	udb, rec, ok := T.appAgentCopy(owner, agentID)
+	if !ok {
+		return fmt.Errorf("%q is not an app agent", agentID)
+	}
+	lead := strings.TrimSpace(m.LeadUse)
+	if lead != "" && lead != leadUseOf(RootDB, rec) {
+		switch lead {
+		case leadUseOff:
+		case leadUseConsult, leadUseHybrid, leadUseLead:
+			if !T.HasDistinctLead() {
+				return fmt.Errorf("this deployment has no lead model to use")
+			}
+			if lead == leadUseConsult && !consultAllowed(RootDB) {
+				return fmt.Errorf("this deployment does not allow the lead as a consultant")
+			}
+		default:
+			return fmt.Errorf("%q is not a lead level offered here", lead)
+		}
+	}
+	reasoning := strings.ToLower(strings.TrimSpace(m.Reasoning))
+	if reasoning != "" && effort.Norm(reasoning) == "" {
+		return fmt.Errorf("%q is not a reasoning level", m.Reasoning)
+	}
+	applyLeadUse(RootDB, &rec, lead)
+	applyReasoning(&rec, reasoning)
+	rec.ForcePrivate = m.ForcePrivate
+	rec.Owner = owner
+	_, err := saveAgent(udb, rec)
+	return err
+}
+
+// AppAgentModelFields are the controls for AppAgentModel, with the help an
+// agent's own page gives them.
+//
+// Lead orchestrates is left out. Its promise is that no raw tool output
+// reaches the lead, and an app's own tools stay with the lead on that level
+// (applyDispatchLeadPlans), so on an app agent it would be Lead only under a
+// description that is not true.
+func (T *OrchestrateApp) AppAgentModelFields(owner, agentID string) []ui.FormField {
+	_, rec, _ := T.appAgentCopy(owner, agentID)
+	lead := leadUseField(T.HasDistinctLead(), rec)
+	opts := lead.Options[:0:0]
+	for _, o := range lead.Options {
+		if o.Value != leadUsePlan {
+			opts = append(opts, o)
+		}
+	}
+	lead.Options = opts
+	if lead.Type != "hidden" && !AllLLMsPrivate() {
+		// Private holds every turn on the local model, so the scale has
+		// nothing to choose while it is on.
+		lead.ShowWhen = "!force_private"
+	}
+	return []ui.FormField{
+		{Field: "force_private", Type: "toggle", Label: "Force Private mode: never reaches out",
+			Help: "Holds every turn on the local model and drops the tools that reach the network, such as web search and fetching a page."},
+		lead,
+		reasoningModeField(),
+	}
 }

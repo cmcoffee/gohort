@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/cmcoffee/gohort/apps/orchestrate"
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/ui"
@@ -503,6 +504,7 @@ func (T *Anvil) handleProjectSettingsPage(w http.ResponseWriter, r *http.Request
 			{Title: p.Name, Subtitle: sub, Body: form},
 			{Title: "Actions", Subtitle: "These take effect immediately and are not part of the form above.",
 				Body: ui.Toolbar{Actions: acts}},
+			modelSection(user),
 			networkSection(user),
 		},
 		Head: ui.NewHead().
@@ -535,6 +537,51 @@ func networkSection(user string) ui.Section {
 			Fields: []ui.FormField{field},
 		},
 	}
+}
+
+// modelSection is which model does Anvil's work and how hard it reasons, for
+// all of the person's projects: the same settings an agent's page has, stored
+// on their copy of Anvil's agent, so the lead's privacy gate and Private mode
+// hold here as they do on any agent. A project's Reasoning still overrides it
+// for that project.
+func modelSection(user string) ui.Section {
+	var fields []ui.FormField
+	if orch, err := appHost(); err == nil {
+		fields = orch.AppAgentModelFields(user, anvilAgentID)
+	}
+	return ui.Section{
+		Title:    "Model",
+		Subtitle: "For all your Anvil projects: how much of each turn the lead model does, and how hard it reasons. A project's Reasoning, above, can override this for that project.",
+		Body: ui.FormPanel{
+			Source: "api/model", PostURL: "api/model", Method: "POST", SubmitLabel: "Save",
+			Fields: fields,
+		},
+	}
+}
+
+func (T *Anvil) handleModelSetting(c *jsonapi.Call) (orchestrate.AppAgentModel, error) {
+	orch, err := appHost()
+	if err != nil {
+		return orchestrate.AppAgentModel{}, err
+	}
+	m, ok := orch.AppAgentModel(c.User, anvilAgentID)
+	if !ok {
+		return orchestrate.AppAgentModel{}, jsonapi.NotFound("Anvil has not run for you yet: start a conversation first")
+	}
+	return m, nil
+}
+
+func (T *Anvil) handleModelSave(c *jsonapi.Call, in orchestrate.AppAgentModel) (orchestrate.AppAgentModel, error) {
+	orch, err := appHost()
+	if err != nil {
+		return orchestrate.AppAgentModel{}, err
+	}
+	if err := orch.SetAppAgentModel(c.User, anvilAgentID, in); err != nil {
+		return orchestrate.AppAgentModel{}, jsonapi.BadRequest(err.Error())
+	}
+	Log("[anvil] %s set Anvil's model: lead %q, reasoning %q, private %v", c.User, in.LeadUse, in.Reasoning, in.ForcePrivate)
+	m, _ := orch.AppAgentModel(c.User, anvilAgentID)
+	return m, nil
 }
 
 // allowNetworkField is the "let it download" choice on the forms that create
@@ -680,11 +727,11 @@ func (T *Anvil) projectForm(isAdmin, editing bool, others []ui.SelectOption) ui.
 		ui.FormField{Field: "reasoning", Label: "Reasoning", Type: "select",
 			Default: ReasoningStandard,
 			Options: []ui.SelectOption{
-				{Value: ReasoningStandard, Label: "Standard: the local worker"},
-				{Value: ReasoningQuick, Label: "Quick: the worker, thinking less"},
-				{Value: ReasoningLead, Label: "Lead: escalate the reasoning turn"},
+				{Value: ReasoningStandard, Label: "Standard: your Anvil model settings"},
+				{Value: ReasoningQuick, Label: "Quick: thinking less"},
+				{Value: ReasoningLead, Label: "Lead: the lead runs the turn"},
 			},
-			Help: "How hard to think on this project. Lead is worth it for work spanning many files and wasted on a one-line fix; Quick trades depth for speed. A private agent or a private turn stays on the worker whichever is chosen."},
+			Help: "How hard to think on this project. Standard follows Model, below, which is for all your projects. Lead is worth it for work spanning many files and wasted on a one-line fix; Quick trades depth for speed. A private agent or a private turn stays on the worker whichever is chosen."},
 		ui.FormField{Field: "instructions", Label: "Notes for the assistant", Type: "textarea", Rows: 5,
 			Placeholder: "Anything true about working on this project here that isn't written down in the repository.",
 			Help:        "Injected into every turn, alongside the project's own CLAUDE.md if it has one. Use it for what the repo cannot say: which build command works on this box, a package that is mid-migration, a staging URL."},
