@@ -8331,15 +8331,33 @@
     // a live-polled report card shows the same tool chips a reloaded one does
     // (before this, a scheduled/monitor card rendered live via polling showed the
     // prose but none of its tool activity). No-op when there are no tool calls.
-    function applyPersistedToolCalls(mid, m) {
+    //
+    // A message's calls were made BEFORE its text: a turn saves each call on
+    // the message written after it, and replays them to the model that way.
+    // Live, they hung under the text before them. So on a reload they go to
+    // prevMid's bubble when the replay names one (savedCallsGoBack), and to
+    // the message's own otherwise. On its own, every call showed one message
+    // late, under text written after it.
+    function applyPersistedToolCalls(mid, m, prevMid) {
       var toolCalls = m && (m.tool_calls || m.ToolCalls);
       if (!m || m.role !== 'assistant' || !Array.isArray(toolCalls) || !toolCalls.length) return;
-      var rmEntry = msgEls[mid];
+      var rmEntry = (prevMid && msgEls[prevMid]) || msgEls[mid];
       var rmHost = rmEntry && toolHostFor(rmEntry);
       if (!rmHost) return;
       if (!rmHost.tools) rmHost.tools = [];
       persistedToolEntries(mid, toolCalls).forEach(function(e) { rmHost.tools.push(e); });
       attachAgentToolToggle(rmHost);
+    }
+    // savedCallsGoBack reports whether prev, the message replayed just before
+    // m, is where m's saved calls were made: the model's text in the same
+    // turn. Not a finished reply (it carries the turn's stats, and what
+    // follows is another turn: a scheduled fire, a report), not a report,
+    // not the person's. A report's calls are its own run's, whatever is
+    // before it.
+    function savedCallsGoBack(prev, m) {
+      return !!(prev && prev.role === 'assistant' && !prev.usage && !prev.Usage &&
+        !prev.report_from && !prev.block && String(prev.content || prev.text || '').trim() !== '' &&
+        !(m && m.report_from));
     }
     // persistedToolEntries turns saved tool calls into the entries the live
     // tool_call events build, nesting each call that names a parent (a
@@ -9259,26 +9277,17 @@
             setHeaderTitle(rec && rec[ttlF]);
             var msgs = rec && rec[msgsF];
             if (Array.isArray(msgs)) {
+              var ctxPrev = null, ctxPrevMid = '';
               msgs.forEach(function(m) {
                 var mid = m.id || ('m-' + Math.random().toString(36).slice(2));
                 addMessage(m.role || 'assistant', mid, m.content || m.text || '');
                 if (cfg.markdown && (m.role === 'assistant')) finalizeMessage(mid);
                 var meta = savedMessageMeta(m);
                 if (meta) setMessageMeta(mid, meta);
-                // Replay persisted tool calls (same shape as the
-                // SESSION-mode branch below — see that comment for
-                // rationale). Skipped silently when the message has
-                // no tool_calls field.
-                var ctxToolCalls = m.tool_calls || m.ToolCalls;
-                if (m.role === 'assistant' && Array.isArray(ctxToolCalls) && ctxToolCalls.length) {
-                  var ctxEntry = msgEls[mid];
-                  var ctxHost = ctxEntry && toolHostFor(ctxEntry);
-                  if (ctxHost) {
-                    if (!ctxHost.tools) ctxHost.tools = [];
-                    persistedToolEntries(mid, ctxToolCalls).forEach(function(e) { ctxHost.tools.push(e); });
-                    attachAgentToolToggle(ctxHost);
-                  }
-                }
+                // Replay persisted tool calls, where they were made (the
+                // SESSION-mode branch below does the same).
+                applyPersistedToolCalls(mid, m, savedCallsGoBack(ctxPrev, m) ? ctxPrevMid : '');
+                ctxPrev = m; ctxPrevMid = mid;
               });
             }
             if (hasList) loadSessions();
@@ -9428,6 +9437,9 @@
         // The card drawn from the previous message, for the answer that
         // follows it (linkAskAnswer).
         var replayedCard = null;
+        // The message drawn just before, for where the next one's saved
+        // calls go (applyPersistedToolCalls).
+        var prevSaved = null, prevSavedMid = '';
         if (Array.isArray(msgs)) {
           msgs.forEach(function(m, idx) {
             var card = replayedCard;
@@ -9439,7 +9451,11 @@
             // NOTE: hidden messages stay in the array, so i is the TRUE
             // storage index (not the rendered position) — exactly what the
             // per-turn scrub needs to delete the right message server-side.
-            if (m && m.hidden) return;
+            if (m && m.hidden) {
+              // A hidden answer is still the person's: a turn starts after it.
+              if (m.role === 'user') prevSaved = null;
+              return;
+            }
             // A message that was shown as a card (an ask with choices, a
             // form) is drawn as that card again, not as its placeholder
             // text. Answered already (somebody wrote after it): its controls
@@ -9452,7 +9468,7 @@
               var next = msgs[idx + 1];
               var answer = (next && next.role === 'user' && next.ask_state) || null;
               var drawn = replayBlock(m.block, answered, answer);
-              if (drawn) { if (answer) replayedCard = drawn; return; }
+              if (drawn) { prevSaved = null; if (answer) replayedCard = drawn; return; }
             }
             var mid = m.id || ('m-' + Math.random().toString(36).slice(2));
             addMessage(m.role || 'assistant', mid, m.content || m.text || '', m.sender);
@@ -9477,8 +9493,9 @@
             if (msgEls[mid] && msgEls[mid].bubble) {
               noticeAnchors.push({at: Date.parse(m.created || ''), node: msgEls[mid].bubble});
             }
-            // Replay persisted tool calls onto this bubble's host.
-            applyPersistedToolCalls(mid, m);
+            // Replay persisted tool calls where they were made.
+            applyPersistedToolCalls(mid, m, savedCallsGoBack(prevSaved, m) ? prevSavedMid : '');
+            prevSaved = m; prevSavedMid = mid;
             // App-registered replay hooks let app code decorate
             // replayed bubbles (e.g. swap an intake-derived user msg's
             // body for the re-editable form widget). Each hook decides
