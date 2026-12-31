@@ -7805,21 +7805,6 @@
               });
               notesSec.appendChild(edit);
             }
-            // Its agent's key-value store, which its runs use, beside its notes: what
-            // it holds, and the editor (kv_store.go declares it; this only
-            // opens it).
-            if (d.kv_store) {
-              var kvSec = section('Key-Value Store');
-              line(kvSec, 'orch-view-help', d.kv_store.summary
-                || 'Nothing in the key-value store yet. Its runs keep exact entries in its agent\'s key-value store, in lists, shared with its other tasks: items handled, ids to skip.');
-              var openKV = document.createElement('button');
-              openKV.type = 'button';
-              openKV.className = 'ui-row-btn';
-              openKV.textContent = 'Open key-value store';
-              openKV.title = 'Read, correct, add to or clear what its agent has kept';
-              openKV.addEventListener('click', function() { openKVPanel(d.kv_store.panel); });
-              kvSec.appendChild(openKV);
-            }
           })
           .catch(function(e) {
             if (wait && wait.parentNode) wait.parentNode.removeChild(wait);

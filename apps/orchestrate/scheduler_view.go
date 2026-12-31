@@ -9,7 +9,6 @@ package orchestrate
 // row by the page; this serves what the row does not carry.
 
 import (
-	"net/url"
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -117,12 +116,9 @@ func schedulerViewFor(user, kind, id string) (map[string]any, bool) {
 			notes["updated"] = n.UpdatedAt.In(loc).Format("Jan 2 3:04 PM")
 		}
 		out["notes"] = notes
-		// Its agent's key-value store, which its runs use: what it holds, and
-		// where the editor's panel is (kv_store.go).
-		out["kv_store"] = map[string]any{
-			"summary": kvSummary(tn.kvStore().store().Lists(), "its agent, across its chats and scheduled tasks, has"),
-			"panel":   "api/console/kv-store/panel?" + url.Values{"kind": {kind}, "id": {id}}.Encode(),
-		}
+		// Not its agent's key-value store: that is the agent's, shared by all
+		// its chats and tasks, so shown here it read as this task's. It is
+		// opened from the agent's Configure > Memory.
 	}
 	return out, true
 }

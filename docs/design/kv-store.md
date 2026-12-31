@@ -136,9 +136,10 @@ name and size.
 
 ## The owner's side
 
-"Open key-value store", beside the notes on a scheduled task's View and in an agent's
-Memory pane, opens one dialog on the agent's key-value store (a task's opens its
-agent's): a list picker (`ui.SelectView`) with New list
+"Open key-value store", in an agent's Memory pane, opens one dialog on the
+agent's key-value store. A scheduled task's View once had the same button,
+opening its agent's; it was removed (0.9.1416) because the whole store, shown
+on one task, read as that task's own. The dialog is a list picker (`ui.SelectView`) with New list
 and Clear list beside it, and under it the chosen list's entries: key, value,
 when set, expiry and by whom (you, or the agent and in which task),
 searched and scrolled inside the dialog, with

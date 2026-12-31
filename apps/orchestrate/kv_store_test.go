@@ -271,57 +271,60 @@ func TestTheOwnerEditsTheKVStore(t *testing.T) {
 		h(w, r)
 		return w.Code, w.Body.String()
 	}
-	task := "/api/console/kv-store%s?kind=standing&id=nightly%s"
-	at := func(sub, extra string) string { return fmt.Sprintf(task, sub, extra) }
+	at := func(sub, query string) string { return "/api/agents/agent-a/kv-store" + sub + "?" + query }
 
 	// New list names the list in the form; New entry in the query.
 	if code, out := do("alice", "POST", at("/entry", ""), `{"list":"replied","key":"post:1","value":"replied"}`); code != 200 || !strings.Contains(out, "Set 1 (1 new) in replied") {
 		t.Fatalf("new list: %d %s", code, out)
 	}
-	if code, out := do("alice", "POST", at("/entry", "&list=replied"), `{"key":"post:2","value":"replied"}`); code != 200 || !strings.Contains(out, "Set 1 (1 new) in replied") {
+	if code, out := do("alice", "POST", at("/entry", "list=replied"), `{"key":"post:2","value":"replied"}`); code != 200 || !strings.Contains(out, "Set 1 (1 new) in replied") {
 		t.Fatalf("new entry: %d %s", code, out)
 	}
 	if code, out := do("alice", "POST", at("/entry", ""), `{"key":"loose","value":"x"}`); code != 400 || !strings.Contains(out, "a list is required") {
 		t.Errorf("an entry with no list: %d %s", code, out)
 	}
-	if code, out := do("alice", "POST", at("/entry", "&list=replied"), `{"key":"x","expires":"yesterday"}`); code != 400 || !strings.Contains(out, "expires") {
+	if code, out := do("alice", "POST", at("/entry", "list=replied"), `{"key":"x","expires":"yesterday"}`); code != 400 || !strings.Contains(out, "expires") {
 		t.Errorf("a bad expiry: %d %s", code, out)
 	}
-	if code, out := do("alice", "POST", at("/entry", "&list=replied&key=post:1"), `{"list":"elsewhere","key":"ignored","value":"skip","expires":"2099-01-01 10:00"}`); code != 200 {
+	if code, out := do("alice", "POST", at("/entry", "list=replied&key=post:1"), `{"list":"elsewhere","key":"ignored","value":"skip","expires":"2099-01-01 10:00"}`); code != 200 {
 		t.Fatalf("edit: %d %s", code, out)
 	}
-	code, out := do("alice", "GET", at("", "&list=replied"), "")
+	code, out := do("alice", "GET", at("", "list=replied"), "")
 	if code != 200 || !strings.Contains(out, `"key":"post:1","value":"skip"`) || !strings.Contains(out, `"by":"you"`) || !strings.Contains(out, `"until":"2099-01-01 10:00"`) || strings.Contains(out, "ignored") {
 		t.Errorf("the list's entries: %d %s", code, out)
 	}
-	if code, out := do("alice", "GET", at("/entry", "&list=replied&key=post:1"), ""); code != 200 || !strings.Contains(out, `"expires":"2099-01-01 10:00"`) {
+	if code, out := do("alice", "GET", at("/entry", "list=replied&key=post:1"), ""); code != 200 || !strings.Contains(out, `"expires":"2099-01-01 10:00"`) {
 		t.Errorf("one entry: %d %s", code, out)
 	}
 	do("alice", "POST", at("/entry", ""), `{"list":"skip","key":"s1"}`)
 	if code, out := do("alice", "GET", at("/lists", ""), ""); code != 200 || out != `[{"value":"replied","label":"replied (2 of 2,000)"},{"value":"skip","label":"skip (1 of 2,000)"}]`+"\n" {
 		t.Errorf("lists: %d %q", code, out)
 	}
-	if code, out := do("alice", "GET", at("/panel", ""), ""); code != 200 || !strings.Contains(out, `"title":"Key-Value Store: Ada"`) || !strings.Contains(out, `"type":"select_view"`) || !strings.Contains(out, `"options_source":"api/console/kv-store/lists?id=nightly\u0026kind=standing"`) || !strings.Contains(out, `api/console/kv-store?id=nightly\u0026kind=standing\u0026list={list}`) {
+	if code, out := do("alice", "GET", at("/panel", ""), ""); code != 200 || !strings.Contains(out, `"title":"Key-Value Store: Ada"`) || !strings.Contains(out, `"type":"select_view"`) || !strings.Contains(out, `"options_source":"api/agents/agent-a/kv-store/lists"`) || !strings.Contains(out, `api/agents/agent-a/kv-store?list={list}`) {
 		t.Errorf("panel: %d %s", code, out)
 	}
 	if code, _ := do("bob", "GET", at("/lists", ""), ""); code != 404 {
-		t.Errorf("another user read alice's task: %d", code)
+		t.Errorf("another user read alice's agent's store: %d", code)
 	}
 	if code, _ := do("bob", "POST", at("/entry", ""), `{"list":"x","key":"x","value":"y"}`); code != 404 {
-		t.Errorf("another user wrote alice's task: %d", code)
+		t.Errorf("another user wrote alice's agent's store: %d", code)
 	}
-	view, _ := schedulerViewFor("alice", schedKindStanding, "nightly")
-	if lg, _ := view["kv_store"].(map[string]any); lg == nil || lg["summary"] != "3 entries its agent, across its chats and scheduled tasks, has kept in the key-value store, looked up by key: replied 2, skip 1." || lg["panel"] != "api/console/kv-store/panel?id=nightly&kind=standing" {
-		t.Errorf("the View's key-value store: %+v", view["kv_store"])
+	// A task's View leaves the store out: it is the agent's, shared by all
+	// its chats and tasks, and shown on a task it read as the task's own.
+	if view, _ := schedulerViewFor("alice", schedKindStanding, "nightly"); view["kv_store"] != nil || view["notes"] == nil {
+		t.Errorf("the View shows the agent's key-value store as the task's: %+v", view["kv_store"])
+	}
+	if code, _ := do("alice", "GET", "/api/console/kv-store/lists?kind=standing&id=nightly", ""); code == 200 {
+		t.Error("the store is still served by task, which only the View used")
 	}
 	taskScope := taskOf("alice", "nightly", "agent-a").kvStore().store()
 	if e := taskScope.Check("skip", []string{"s1"}, time.Now())["s1"]; e.By != notes.KVByPerson || e.From != "" {
 		t.Errorf("an entry added by hand from a task's editor is the owner's, not the task's: %+v", e)
 	}
-	if code, _ := do("alice", "DELETE", at("/entry", "&list=replied&key=post:1"), ""); code != 200 || taskScope.CountList("replied") != 1 {
+	if code, _ := do("alice", "DELETE", at("/entry", "list=replied&key=post:1"), ""); code != 200 || taskScope.CountList("replied") != 1 {
 		t.Errorf("delete: %d", code)
 	}
-	if code, _ := do("alice", "POST", at("/clear", "&list=replied"), ""); code != 200 || taskScope.CountList("replied") != 0 || taskScope.CountList("skip") != 1 {
+	if code, _ := do("alice", "POST", at("/clear", "list=replied"), ""); code != 200 || taskScope.CountList("replied") != 0 || taskScope.CountList("skip") != 1 {
 		t.Errorf("clearing one list: %d, left %v", code, taskScope.Lists())
 	}
 

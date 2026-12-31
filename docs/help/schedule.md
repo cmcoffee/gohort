@@ -18,7 +18,7 @@ Ask the agent: "every weekday at 8, check the release notes and tell me what cha
 
 ## What a task keeps between runs
 
-Each scheduled task has short **notes** that every run reads first and can rewrite: what the next run needs to pick up, such as where it left off. They hold 1,500 characters. The items a run has handled, such as the posts it answered, go in the agent's **key-value store** instead, which all its tasks share. To see both, choose **View** on the task in the **Scheduler**. See [What your agent remembers](memory.md).
+Each scheduled task has short **notes** that every run reads first and can rewrite: what the next run needs to pick up, such as where it left off. They hold 1,500 characters. The items a run has handled, such as the posts it answered, go in the agent's **key-value store** instead, which all its tasks share. To see the notes, choose **View** on the task in the **Scheduler**; the key-value store is the agent's, under **Configure › Memory**. See [What your agent remembers](memory.md).
 
 ## Where the results go
 

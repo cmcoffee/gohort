@@ -495,22 +495,6 @@ type kvAt struct {
 // 404 for a scope that is not the caller's).
 type kvResolver func(c *jsonapi.Call) (kvAt, error)
 
-// taskKVAt is the key-value store the caller's task, by ?kind= and ?id=, uses: its
-// agent's, the same one the agent's Memory pane opens.
-func taskKVAt(c *jsonapi.Call) (kvAt, error) {
-	q := c.R.URL.Query()
-	tn, found := taskNotesFor(c.User, q.Get("kind"), q.Get("id"))
-	if !found {
-		return kvAt{}, errNotFound
-	}
-	v := url.Values{"kind": {q.Get("kind")}, "id": {q.Get("id")}}
-	title := "this task's agent"
-	if a, ok := loadAgent(UserDB(orchestrateBaseDB, c.User), tn.agent); ok && strings.TrimSpace(a.Name) != "" {
-		title = a.Name
-	}
-	return kvAt{scope: tn.kvStore(), title: title, base: "api/console/kv-store?" + v.Encode()}, nil
-}
-
 // agentKVAt is the caller's own key-value store of the agent the path names,
 // resolved and authorized as its memory is (memoryOf).
 func (T *OrchestrateApp) agentKVAt(c *jsonapi.Call) (kvAt, error) {
@@ -552,7 +536,6 @@ type kvRow struct {
 
 // registerKVRoutes mounts the editor's routes for both scopes.
 func (T *OrchestrateApp) registerKVRoutes() {
-	T.kvRoutes("/api/console/kv-store", taskKVAt)
 	T.kvRoutes("/api/agents/{id}/kv-store", T.agentKVAt)
 }
 
