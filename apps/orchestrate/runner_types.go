@@ -17,10 +17,19 @@ import (
 // toggles Private ON during a running turn, the privacy endpoint
 // looks up the active connector and calls SetAllowed(false). All
 // in-flight + subsequent tool refusal sites re-read Allowed() on
-// each call, so the flip propagates immediately.
+// each call, so the flip propagates immediately. Keyed by the person
+// and the session, as inflightCancels is: a session ID alone let
+// anybody signed in open the network of somebody else's Private turn.
+// inflightConnector is a running turn's connector, and whether its agent is
+// forced Private, which a live flip may not open.
+type inflightConnector struct {
+	conn   *NetworkConnector
+	forced bool
+}
+
 var (
 	inflightCancels    sync.Map // runSessKey(user, sessionID) -> context.CancelFunc
-	inflightConnectors sync.Map // sessionID -> *NetworkConnector
+	inflightConnectors sync.Map // runSessKey(user, sessionID) -> inflightConnector
 	// inflightRedirects holds each running chat turn's redirect, for a person
 	// who sends something to do instead (redirectTurn).
 	inflightRedirects sync.Map // runSessKey(user, sessionID) -> *turnRedirect

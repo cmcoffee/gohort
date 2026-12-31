@@ -89,17 +89,23 @@ func (T *OrchestrateApp) handlePrivateModeSet(c *jsonapi.Call, req struct {
 	Log("[orchestrate/settings] SET private user=%q agent_id=%q (body=%q query=%q) value=%v sid=%q",
 		user, agentID, req.AgentID, r.URL.Query().Get("agent_id"), req.PrivateMode, req.SessionID)
 	AuthSetPrivateModeForAgent(AuthDB(), user, agentID, req.PrivateMode)
-	// Live cutoff: if a turn is in-flight for the named session,
-	// flip its connector now. Allowed = !privateMode (private ON
-	// → connector blocks). Logs whether the flip actually landed
-	// so the client can confirm the cutoff applied.
+	// Live cutoff: if a turn of this person's is in-flight for the named
+	// session, flip its connector now. Allowed = !privateMode (private ON
+	// → connector blocks). Only their own turn (the key holds who it is),
+	// and never opened on an agent forced Private: that lock is the agent's,
+	// not the toggle's. Logs whether the flip actually landed so the client
+	// can confirm the cutoff applied.
 	liveFlipped := false
 	if req.SessionID != "" {
-		if v, ok := inflightConnectors.Load(req.SessionID); ok {
-			if conn, ok := v.(*NetworkConnector); ok && conn != nil {
-				conn.SetAllowed(!req.PrivateMode)
-				liveFlipped = true
-				Log("[orchestrate/settings] live cutoff applied to inflight session %s: connector allowed=%v", req.SessionID, !req.PrivateMode)
+		if v, ok := inflightConnectors.Load(runSessKey(user, req.SessionID)); ok {
+			if ic, ok := v.(inflightConnector); ok && ic.conn != nil {
+				if ic.forced && !req.PrivateMode {
+					Log("[orchestrate/settings] live flip refused for inflight session %s: its agent is forced Private", req.SessionID)
+				} else {
+					ic.conn.SetAllowed(!req.PrivateMode)
+					liveFlipped = true
+					Log("[orchestrate/settings] live cutoff applied to inflight session %s: connector allowed=%v", req.SessionID, !req.PrivateMode)
+				}
 			}
 		}
 	}

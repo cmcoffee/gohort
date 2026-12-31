@@ -193,7 +193,7 @@ func TestPrivateAppliesAsSavedWhateverSendsTheMessage(t *testing.T) {
 	newTestOrchestrate(t)
 	agent := AgentRecord{ID: "a-private"}
 	sr := &sendRun{user: "alice", agent: agent, ctx: context.Background(), sess: ChatSession{ID: "s-private-test"}}
-	t.Cleanup(func() { inflightConnectors.Delete("s-private-test") })
+	t.Cleanup(func() { inflightConnectors.Delete(runSessKey("alice", "s-private-test")) })
 	sr.connectNetwork()
 	if sr.privateMode {
 		t.Fatal("Private with nothing set")

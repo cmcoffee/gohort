@@ -137,7 +137,7 @@ func (T *OrchestrateApp) handleSendWithAppToolsPublishing(w http.ResponseWriter,
 	defer sr.keepLeftoverNotes()
 
 	timedDo(prep, "network", sr.connectNetwork)
-	defer inflightConnectors.Delete(sr.sess.ID)
+	defer inflightConnectors.Delete(runSessKey(sr.user, sr.sess.ID))
 	timedDo(prep, "build turn", sr.buildTurn)
 
 	if !sr.plan() || !sr.runSteps() || !sr.gapCheck() || !sr.synthesize() {
@@ -795,21 +795,10 @@ func (sr *sendRun) connectNetwork() {
 	// the page loaded it, or by a client that does not send it, is Private too.
 	sr.privateMode = sr.req.PrivateMode || agentForcesPrivate(sr.agent) || AuthGetPrivateModeForAgent(AuthDB(), sr.user, sr.agent.ID)
 	sr.ctx, sr.turnConnector = withAgentNetwork(sr.ctx, sr.user, sr.agent, sr.privateMode)
-	inflightConnectors.Store(sr.sess.ID, sr.turnConnector)
+	inflightConnectors.Store(runSessKey(sr.user, sr.sess.ID), inflightConnector{conn: sr.turnConnector, forced: agentForcesPrivate(sr.agent)})
 }
 
 func (sr *sendRun) buildTurn() {
-	// Also lock ForcePrivate agents so the privacy endpoint can't
-	// flip them OFF — the agent-level lock is the source of truth.
-	if agentForcesPrivate(sr.agent) {
-		// no-op marker; SetAllowed(true) from the endpoint will be
-		// reverted by the next Allowed() check if we add an
-		// auto-revert guard. Simpler for now: trust the endpoint
-		// to refuse turning private OFF when ForcePrivate is set
-		// (endpoint reads the agent record).
-		_ = sr.agent.ForcePrivate
-	}
-
 	// Label every LLM call this turn makes, so the prefix watch can tell
 	// consecutive calls of ONE turn apart from two turns that happen to
 	// overlap, and its agent, so a new conversation is compared with the
