@@ -702,7 +702,7 @@ func namedTools(owner string, taken map[string]bool) (tools []named, whole map[s
 				continue
 			}
 			taken[name] = true
-			desc := strings.TrimSpace(t.Description)
+			desc := MCPRemoteDescription(t.Description)
 			if desc == "" {
 				desc = t.Name
 			}

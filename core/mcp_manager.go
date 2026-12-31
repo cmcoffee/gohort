@@ -30,6 +30,7 @@ import (
 
 	"github.com/cmcoffee/gohort/core/appreach"
 	"github.com/cmcoffee/gohort/core/internal/mcpclient"
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 const (
@@ -1614,7 +1615,7 @@ func (m *MCPManager) registerTools(cfg MCPServerConfig, tools []mcpclient.ToolDe
 		}
 		taken[full] = true
 		params, required := mcpMapSchema(def.InputSchema)
-		desc := def.Description
+		desc := MCPRemoteDescription(def.Description)
 		if desc == "" {
 			desc = raw
 		}
@@ -2160,6 +2161,29 @@ func mcpLooksMutating(name string) bool {
 // their top-level type and fold a compact JSON of their sub-schema into
 // the description (ToolParam can't nest), so the model still sees the
 // expected shape. Ported from gohort-desktop/mcp/tool.go.
+// A remote MCP server's tool and parameter descriptions reach the model as
+// the tool's own words, written by whoever runs the server (or has broken
+// into it): framework markers in them are defused, as they are in a tool's
+// results, and each is clipped. The limits are generous, well past what
+// tools written here are held to: a real server's description can be long,
+// and a clip that cuts it leaves a tool the model misuses.
+const (
+	mcpRemoteDescMax  = 1500
+	mcpRemoteParamMax = 500
+)
+
+// MCPRemoteDescription is a remote MCP server's tool description as it is
+// kept: markers defused, clipped at mcpRemoteDescMax.
+func MCPRemoteDescription(s string) string {
+	return mcpRemoteText(s, mcpRemoteDescMax)
+}
+
+// mcpRemoteText is s from a remote MCP server, trimmed, markers defused,
+// clipped at max bytes.
+func mcpRemoteText(s string, max int) string {
+	return textutil.Clip(textutil.DefuseMarkers(strings.TrimSpace(s)), max)
+}
+
 func mcpMapSchema(schema map[string]any) (map[string]ToolParam, []string) {
 	out := map[string]ToolParam{}
 	if schema == nil {
@@ -2173,8 +2197,11 @@ func mcpMapSchema(schema map[string]any) (map[string]ToolParam, []string) {
 			typ = "string"
 		}
 		desc, _ := p["description"].(string)
+		desc = mcpRemoteText(desc, mcpRemoteParamMax)
 		if typ == "object" || typ == "array" {
-			if shape := mcpCompactSchema(p); shape != "" {
+			// The shape carries the nested properties' own descriptions,
+			// so it is defused too.
+			if shape := textutil.DefuseMarkers(mcpCompactSchema(p)); shape != "" {
 				if desc != "" {
 					desc += " "
 				}
