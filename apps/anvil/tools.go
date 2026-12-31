@@ -830,10 +830,11 @@ func (c *toolCtx) createFileTool() AgentToolDef {
 	return AgentToolDef{
 		Tool: Tool{
 			Name:        "create_file",
-			Description: "Create a NEW file with the given content, making parent directories as needed. Refuses if the path already exists. To change an existing file use edit_file, which anchors on exact text and cannot silently drop the parts you didn't recall.",
+			Description: "Create a NEW file with the given content, making parent directories as needed. Refuses if the path already exists, unless replace is true. To change part of an existing file use edit_file, which anchors on exact text and cannot silently drop the parts you didn't recall.",
 			Parameters: map[string]ToolParam{
 				"path":    {Type: "string", Description: "Project-relative path for the new file."},
 				"content": {Type: "string", Description: "The file's full content."},
+				"replace": {Type: "boolean", Description: "true to rewrite an existing file whole with content, recorded as one change to it: for a file rewritten throughout, such as a summary. Never delete a file to write it again."},
 			},
 			Required: []string{"path", "content"},
 			Caps:     []Capability{CapWrite},
@@ -853,12 +854,30 @@ func (c *toolCtx) createFileTool() AgentToolDef {
 				return "", err
 			}
 			abs := t.abs
-			if _, existed, err := readIfPresent(t.root, abs); err != nil {
+			replace := boolArg(args, "replace")
+			before, existed, err := readIfPresent(t.root, abs)
+			if err != nil {
 				return "", err
-			} else if existed {
-				return "", fmt.Errorf("%s already exists; use edit_file to change it", rel)
 			}
-			if err := c.notesFit(rel, "", content); err != nil {
+			if existed && !replace {
+				return "", fmt.Errorf("%s already exists; use edit_file to change part of it, or create_file with replace: true to rewrite it whole", rel)
+			}
+			// Deleted earlier in this turn and written again: one rewrite,
+			// recorded as two unrelated changes (a deletion, then a new
+			// file whose card shows every line as added). With replace it
+			// is recorded as the rewrite it is, against what the file held.
+			if !existed {
+				if gone, ok := c.deletedThisTurn(rel); ok {
+					if !replace {
+						return "", fmt.Errorf("%s was deleted earlier in this turn; to write it again, call create_file with replace: true, which records the rewrite against what it held", rel)
+					}
+					before, existed = gone, true
+				}
+			}
+			if existed && before == content {
+				return fmt.Sprintf("%s already holds exactly that content; nothing was written.", rel), nil
+			}
+			if err := c.notesFit(rel, before, content); err != nil {
 				return "", err
 			}
 			if err := t.root.mkdirAll(filepath.Dir(abs), 0o755); err != nil {
@@ -867,18 +886,42 @@ func (c *toolCtx) createFileTool() AgentToolDef {
 			if err := t.root.writeFile(abs, []byte(content), 0o644); err != nil {
 				return "", fmt.Errorf("write %s: %w", rel, err)
 			}
-			e := journalWrite(c.udb, c.project.ID, c.session(), rel, "", false, content, false)
+			e := journalWrite(c.udb, c.project.ID, c.session(), rel, before, existed, content, false)
 			c.publish(e)
+			if existed {
+				return fmt.Sprintf("Rewrote %s (+%d −%d). The change is recorded and can be reverted.", rel, e.Added, e.Removed), nil
+			}
 			return fmt.Sprintf("Created %s (%d lines).", rel, e.Added), nil
 		},
 	}
+}
+
+// deletedThisTurn is what rel held when this turn's assistant deleted it,
+// if the newest change to rel in this session is a deletion made in this
+// turn and not reverted.
+func (c *toolCtx) deletedThisTurn(rel string) (string, bool) {
+	if c.udb == nil {
+		return "", false
+	}
+	want := path.Clean(filepath.ToSlash(rel))
+	for _, e := range listEdits(c.udb, c.project.ID, c.session()) {
+		if path.Clean(filepath.ToSlash(e.Path)) != want {
+			continue
+		}
+		// Newest first: the first entry for rel says what happened last.
+		if e.Kind != EditDelete || e.Reverted || e.At.Before(c.turnStart) {
+			return "", false
+		}
+		return e.Before, true
+	}
+	return "", false
 }
 
 func (c *toolCtx) deleteFileTool() AgentToolDef {
 	return AgentToolDef{
 		Tool: Tool{
 			Name:        "delete_file",
-			Description: "Delete a file from the project. Its content is recorded first, so the deletion can be reverted. Only for files the user has clearly asked to remove.",
+			Description: "Delete a file from the project. Its content is recorded first, so the deletion can be reverted. Only for files the user has clearly asked to remove. To rewrite a file whole, use create_file with replace: true, not a delete and a create.",
 			Parameters: map[string]ToolParam{
 				"path": {Type: "string", Description: "Project-relative file path."},
 			},

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cmcoffee/gohort/apps/orchestrate"
 	. "github.com/cmcoffee/gohort/core"
@@ -707,5 +708,88 @@ func TestAnAdministratorsInstallKeepsASharedAppSharedOnlyWhenProved(t *testing.T
 		if now, _ := LoadAppSpec("alice", "wx"); now.Shared != proved {
 			t.Errorf("an administrator's Install (proved %v) left the app shared=%v", proved, now.Shared)
 		}
+	}
+}
+
+// A file rewritten whole is one change: create_file with replace rewrites
+// one that exists and records it against what it held, still held to the
+// notes cap; without replace an existing file is refused. A file deleted
+// earlier in the turn and written again is refused without replace, and
+// with it is recorded as the rewrite, not a new file. A deletion in an
+// earlier turn is not held against a new file.
+func TestAFileRewrittenWholeIsOneChange(t *testing.T) {
+	c, _ := checkCtx(t, Project{Kind: KindClone, Source: sourceApp, AppSlug: "wx"})
+	c.turnStart = time.Now().UTC()
+	limit := AppSpec{}.NotesCap()
+	create, _ := toolNamed(t, c, "create_file")
+	del, _ := toolNamed(t, c, "delete_file")
+	call := func(td AgentToolDef, args map[string]any) (string, error) {
+		return td.Handler(context.Background(), args)
+	}
+	notes := filepath.Join(c.base, "NOTES.md")
+	os.WriteFile(notes, []byte("old purpose\nold decision\n"), 0o644)
+	if _, err := call(create, map[string]any{"path": "NOTES.md", "content": "x"}); err == nil || !strings.Contains(err.Error(), "replace: true") {
+		t.Errorf("an existing file was not refused, pointing at replace: %v", err)
+	}
+	if _, err := call(create, map[string]any{"path": "NOTES.md", "content": strings.Repeat("n", limit+1), "replace": true}); err == nil || !strings.Contains(err.Error(), "not a log") {
+		t.Errorf("a rewrite over the notes cap: %v", err)
+	}
+	out, err := call(create, map[string]any{"path": "NOTES.md", "content": "new purpose\nold decision\n", "replace": true})
+	if err != nil || !strings.HasPrefix(out, "Rewrote NOTES.md (+1 −1)") {
+		t.Fatalf("the rewrite: %q %v", out, err)
+	}
+	if got := readFile(t, notes); got != "new purpose\nold decision\n" {
+		t.Errorf("the file holds %q", got)
+	}
+	edits := listEdits(c.udb, "p1", "s1")
+	if len(edits) != 1 || edits[0].Kind != EditModify || edits[0].Before != "old purpose\nold decision\n" {
+		t.Fatalf("the rewrite was not recorded as one change to the file: %+v", edits)
+	}
+	if out, err := call(create, map[string]any{"path": "NOTES.md", "content": "new purpose\nold decision\n", "replace": true}); err != nil || !strings.Contains(out, "nothing was written") || len(listEdits(c.udb, "p1", "s1")) != 1 {
+		t.Errorf("rewriting the same content: %q %v", out, err)
+	}
+
+	// Deleted this turn, then written again.
+	if _, err := call(del, map[string]any{"path": "NOTES.md"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(create, map[string]any{"path": "NOTES.md", "content": "fresh\n"}); err == nil || !strings.Contains(err.Error(), "deleted earlier in this turn") {
+		t.Errorf("a file deleted this turn was created again: %v", err)
+	}
+	if _, err := os.Stat(notes); !os.IsNotExist(err) {
+		t.Error("the refused create wrote the file")
+	}
+	if out, err := call(create, map[string]any{"path": "./NOTES.md", "content": "fresh\n", "replace": true}); err != nil || !strings.HasPrefix(out, "Rewrote") {
+		t.Fatalf("writing it again with replace: %q %v", out, err)
+	}
+	if e := listEdits(c.udb, "p1", "s1")[0]; e.Kind != EditModify || e.Before != "new purpose\nold decision\n" {
+		t.Errorf("written again after a delete, it is not recorded as the rewrite: %+v", e)
+	}
+
+	// Notes already over the cap may be rewritten shorter, as an edit may
+	// trim them.
+	os.WriteFile(notes, []byte(strings.Repeat("o", limit+50)), 0o644)
+	if _, err := call(create, map[string]any{"path": "NOTES.md", "content": strings.Repeat("o", limit+10), "replace": true}); err != nil {
+		t.Errorf("rewriting over-long notes shorter was refused: %v", err)
+	}
+
+	// Made this turn and removed some other way (a command): its newest
+	// change is not a deletion, so writing it again is a new file.
+	if _, err := call(create, map[string]any{"path": "tmp.txt", "content": "a\n"}); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(c.base, "tmp.txt"))
+	if out, err := call(create, map[string]any{"path": "tmp.txt", "content": "b\n"}); err != nil || !strings.HasPrefix(out, "Created") {
+		t.Errorf("a file removed by other means: %q %v", out, err)
+	}
+
+	// Deleted in an earlier turn: a new file, as it always was.
+	os.WriteFile(filepath.Join(c.base, "old.txt"), []byte("gone\n"), 0o644)
+	if _, err := call(del, map[string]any{"path": "old.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	c.turnStart = time.Now().UTC().Add(time.Second)
+	if out, err := call(create, map[string]any{"path": "old.txt", "content": "back\n"}); err != nil || !strings.HasPrefix(out, "Created") {
+		t.Errorf("a file deleted in an earlier turn: %q %v", out, err)
 	}
 }

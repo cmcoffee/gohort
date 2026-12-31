@@ -629,7 +629,7 @@ func (c *toolCtx) notesFit(rel, before, after string) error {
 	if n <= limit || n < len([]rune(strings.TrimSpace(before))) {
 		return nil
 	}
-	return fmt.Errorf("NOTES.md would be %d characters, over the %d the app's notes are held to, so the change was not made. It is a standing summary (purpose, decisions and why, open items), not a log: fold the new point into what is there and shorten older entries, then write it again", n, limit)
+	return fmt.Errorf("NOTES.md would be %d characters, over the %d the app's notes are held to, so the change was not made. It is a standing summary (purpose, decisions and why, open items), not a log: fold the new point into what is there and shorten older entries, then write it again with edit_file, or with create_file and replace: true to rewrite it whole", n, limit)
 }
 
 // needAppFolder refuses a tool that works on the app's folder while the
