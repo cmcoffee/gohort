@@ -33,7 +33,7 @@ func (c *toolCtx) planTool() AgentToolDef {
 		Tool: Tool{
 			Name: "plan",
 			Description: "Keep a short plan for a change that touches several files: set its steps before you start, then mark each one done as you finish it. " +
-				"The person sees it as a checklist. Setting steps replaces the plan.",
+				"The person sees it as a checklist, updated in place. Setting steps replaces the plan; a step you set again with the same words keeps its tick.",
 			Parameters: map[string]ToolParam{
 				"steps": {Type: "array", Description: "The steps, in order, each a short line. Setting them replaces the plan.", Items: &ToolParam{Type: "string"}},
 				"done":  {Type: "array", Description: "The numbers (from 1) of steps you have finished.", Items: &ToolParam{Type: "integer"}},
@@ -63,8 +63,18 @@ func (c *toolCtx) updatePlan(args map[string]any) (string, error) {
 		if len(steps) > maxPlanSteps {
 			return "", fmt.Errorf("a plan has at most %d steps: keep it to what you will check off", maxPlanSteps)
 		}
+		// A step set again keeps its tick: an agent re-sending the list to
+		// mark one done would otherwise untick the rest.
+		done := map[string]bool{}
+		for _, s := range c.plan {
+			if s.Done {
+				done[s.Text] = true
+			}
+		}
+		for i := range steps {
+			steps[i].Done = done[steps[i].Text]
+		}
 		c.plan = steps
-		c.planSeq++
 	}
 	if len(c.plan) == 0 {
 		return "", fmt.Errorf("there is no plan yet: set its steps first")
@@ -87,10 +97,13 @@ func (c *toolCtx) updatePlan(args map[string]any) (string, error) {
 		}
 	}
 	if c.emitBlock != nil {
+		if c.planCard == "" {
+			c.planCard = "anvil-plan-" + UUIDv4()
+		}
 		b, _ := json.Marshal(c.plan)
 		c.emitBlock(agenthost.Block{
 			Type:  planBlock,
-			ID:    fmt.Sprintf("anvil-plan-%s-%d", c.sessionID, c.planSeq),
+			ID:    c.planCard,
 			Title: "Plan",
 			Text:  fmt.Sprintf("%d of %d done", done, len(c.plan)),
 			Data:  map[string]string{"steps": string(b)},

@@ -10,7 +10,7 @@ Anvil is a coding assistant that works on a project with you: it reads the code,
 
 1. Open **Anvil** and press **New project**. Start a new repository, open one of your apps, or upload a repository bundle.
 2. Ask for a change in the project's chat.
-3. Each edit shows as a card you can revert.
+3. Each edit shows as a card you can revert. For a change across several files, Anvil first writes a short plan, one checklist it ticks as it goes.
 4. When you are happy, **Commit** saves the work with a message.
 
 ## Good to know

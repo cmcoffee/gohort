@@ -92,8 +92,9 @@ terminal coding agent shows it:
   verb, as the standing approvals already work), and Deny. A run waiting on
   an answer says so, rather than looking stuck.
 - **A plan for multi-file work**: a short checklist the agent writes before
-  a change across several files, ticked off as it goes. A wrong approach is
-  caught before ten edits land.
+  a change across several files, ticked off as it goes: one card for the
+  turn, updated in place (0.9.1418; before, setting the steps again drew a
+  second card). A wrong approach is caught before ten edits land.
 - **A status line**: project, branch, files changed, model tier, how much of
   the context is used, and Stop.
 

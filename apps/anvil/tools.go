@@ -126,10 +126,12 @@ type toolCtx struct {
 	editedSinceCheck bool
 	turnCtx          context.Context
 	checkSeq         int
-	// The turn's plan (plan.go), under checkMu; planSeq names its card, so
-	// a new plan gets a card of its own and the old one stays as it was.
-	plan    []planStep
-	planSeq int
+	// The turn's plan (plan.go), under checkMu; planCard names its card,
+	// made on its first showing: one card for the turn, updated in place as
+	// steps are ticked or set again. Named by plan and session before, a
+	// steps call drew a second card, ticked, under the first.
+	plan     []planStep
+	planCard string
 }
 
 // alwaysShow are files that stay visible even when git ignores them.

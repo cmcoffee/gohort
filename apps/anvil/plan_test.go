@@ -39,9 +39,26 @@ func TestThePlanIsAChecklistTheAgentTicks(t *testing.T) {
 	if last.Type != planBlock || last.ID != cards[0].ID || !strings.Contains(last.Data["steps"], `"done":true`) || last.Text != "2 of 3 done" {
 		t.Errorf("the card: %+v (first %s)", last, cards[0].ID)
 	}
+	// Set again, as an agent does to tick one: the same card, the ticks
+	// kept, and the session id arriving mid-turn does not move it.
+	c.sessionID = "s2"
+	out, _ = call(map[string]any{"steps": []any{"Read the parser", "Fix the bound", "Run the tests", "Write it up"}})
+	if !strings.Contains(out, "2 of 4 done. Next: Run the tests") {
+		t.Errorf("a step set again lost its tick, or an open one gained one: %q", out)
+	}
 	call(map[string]any{"steps": []any{"Start over"}})
+	for _, b := range cards {
+		if b.ID != cards[0].ID {
+			t.Fatalf("the turn's plan drew a second card: %s, then %s", cards[0].ID, b.ID)
+		}
+	}
+	if last := cards[len(cards)-1]; strings.Contains(last.Data["steps"], `"done":true`) || last.Text != "0 of 1 done" {
+		t.Errorf("a new plan kept ticks of steps it does not have: %+v", last)
+	}
+	other := &toolCtx{sessionID: "s1", emitBlock: func(b agenthost.Block) { cards = append(cards, b) }}
+	other.updatePlan(map[string]any{"steps": []any{"Read the parser"}})
 	if cards[len(cards)-1].ID == cards[0].ID {
-		t.Error("a new plan replaced the old plan's card instead of getting its own")
+		t.Error("the next turn's plan updated this turn's card")
 	}
 }
 
