@@ -25,31 +25,20 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 )
 
 // mcpOAuthHTTP is the client for all OAuth-side calls (discovery, DCR,
 // token). Per-call context still bounds each request.
-var mcpOAuthHTTP = &http.Client{Timeout: 30 * time.Second}
-
-// mcpPublicOnlyKey marks a context whose OAuth calls may reach public
-// addresses only: a person's own server, whose metadata names the
-// endpoints this machine then calls, and could name one on this network.
-type mcpPublicOnlyKey struct{}
-
-func mcpPublicOnly(ctx context.Context) context.Context {
-	return context.WithValue(ctx, mcpPublicOnlyKey{}, true)
-}
-
-// mcpOAuthDo sends one OAuth-side request, on the public-only client when its
-// context says so, checked on the address actually dialled.
-func mcpOAuthDo(req *http.Request) (*http.Response, error) {
-	if public, _ := req.Context().Value(mcpPublicOnlyKey{}).(bool); public {
-		c := NewPublicHTTPClient()
-		c.Timeout = mcpOAuthHTTP.Timeout
-		return c.Do(req)
-	}
-	return mcpOAuthHTTP.Do(req)
-}
+//
+// It dials the way the server's own tool calls do (mcppersonal's
+// httpClient): anywhere on this network or the internet but a cloud
+// metadata address, checked on the address actually dialled. The endpoints
+// it calls come from the server's metadata, so whoever runs the server names
+// them, and a refresh calls them again later with nobody watching.
+var mcpOAuthHTTP = &http.Client{Timeout: 30 * time.Second,
+	Transport: sourcehooks.StripForwarding(sourcehooks.NetworkTransport())}
 
 // mcpOAuthConfig is the server-level OAuth config, shared across users:
 // the (dynamically registered) client + discovered endpoints + the
@@ -86,9 +75,6 @@ type mcpOAuthConfig struct {
 	// the provider keeps showing what it was given. Blank on a client that
 	// predates the field, which reads as a different name.
 	RegisteredName string `json:"registered_name,omitempty"`
-	// PublicOnly holds every call for this client, its token refreshes
-	// included, to public addresses (mcpOAuthDo).
-	PublicOnly bool `json:"public_only,omitempty"`
 }
 
 // knowsRedirect reports whether the registered client will accept this
@@ -233,7 +219,7 @@ func mcpProbeWWWAuthPRM(ctx context.Context, serverURL string) string {
 	if err != nil {
 		return ""
 	}
-	resp, err := mcpOAuthDo(req)
+	resp, err := mcpOAuthHTTP.Do(req)
 	if err != nil {
 		return ""
 	}
@@ -348,7 +334,7 @@ func mcpRegisterClient(ctx context.Context, registrationEndpoint string, redirec
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	resp, err := mcpOAuthDo(req)
+	resp, err := mcpOAuthHTTP.Do(req)
 	if err != nil {
 		return "", "", err
 	}
@@ -414,9 +400,6 @@ func mcpAuthorizeURL(cfg mcpOAuthConfig, redirectURI, state, challenge string) s
 
 // mcpExchangeCode swaps an authorization code (+ PKCE verifier) for tokens.
 func mcpExchangeCode(ctx context.Context, cfg mcpOAuthConfig, code, verifier, redirectURI string) (mcpOAuthToken, error) {
-	if cfg.PublicOnly {
-		ctx = mcpPublicOnly(ctx)
-	}
 	form := url.Values{}
 	form.Set("grant_type", "authorization_code")
 	form.Set("code", code)
@@ -433,9 +416,6 @@ func mcpExchangeCode(ctx context.Context, cfg mcpOAuthConfig, code, verifier, re
 // mcpRefreshAccess renews an access token using the refresh token. The
 // old refresh token is retained if the AS doesn't rotate one.
 func mcpRefreshAccess(ctx context.Context, cfg mcpOAuthConfig, prev mcpOAuthToken) (mcpOAuthToken, error) {
-	if cfg.PublicOnly {
-		ctx = mcpPublicOnly(ctx)
-	}
 	if prev.RefreshToken == "" {
 		return mcpOAuthToken{}, fmt.Errorf("no refresh token")
 	}
@@ -460,7 +440,7 @@ func mcpTokenRequest(ctx context.Context, endpoint string, form url.Values, prev
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	resp, err := mcpOAuthDo(req)
+	resp, err := mcpOAuthHTTP.Do(req)
 	if err != nil {
 		return tok, err
 	}
@@ -498,7 +478,7 @@ func mcpGetJSON(ctx context.Context, url string, out any) error {
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := mcpOAuthDo(req)
+	resp, err := mcpOAuthHTTP.Do(req)
 	if err != nil {
 		return err
 	}

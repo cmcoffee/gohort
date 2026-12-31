@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cmcoffee/snugforge/kvlite"
 )
@@ -58,10 +59,11 @@ func TestAuthorizeRequestAsHoldsToTheCredential(t *testing.T) {
 	}
 }
 
-// A person's own server's OAuth client is held to public addresses, its
-// discovery and registration included: the server's metadata names the
-// endpoints this machine then calls. Without the hold the same flow goes.
-func TestAPersonalOAuthClientKeepsToPublicAddresses(t *testing.T) {
+// An MCP server's OAuth calls reach this network, as its tool calls do, and
+// never a cloud metadata address: the endpoints come from the server's own
+// metadata, so whoever runs it names them, and a refresh calls them again
+// with nobody watching. The refused dial fails before it connects.
+func TestMCPOAuthReachesThisNetworkButNeverTheMetadataAddress(t *testing.T) {
 	as := newStubAS(t)
 	defer as.Close()
 	rsMux := http.NewServeMux()
@@ -70,29 +72,39 @@ func TestAPersonalOAuthClientKeepsToPublicAddresses(t *testing.T) {
 	rsMux.HandleFunc("/.well-known/oauth-protected-resource", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"resource": rs.URL + "/mcp", "authorization_servers": []string{as.URL}})
 	})
+	// A server whose metadata sends sign-in to the metadata address.
+	const metadataAS = "http://169.254.169.254"
+	badMux := http.NewServeMux()
+	bad := httptest.NewServer(badMux)
+	defer bad.Close()
+	badMux.HandleFunc("/.well-known/oauth-protected-resource", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"resource": bad.URL + "/mcp", "authorization_servers": []string{metadataAS}})
+	})
+	// Refused before it connects; the deadline only bounds a build where it
+	// is not.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
 
 	m := &MCPManager{db: &DBase{Store: kvlite.MemStore()}, oauthPending: map[string]mcpPendingAuth{}}
-	st := MCPOAuthStart{User: "alice", Server: "personal:alice/x", URL: rs.URL + "/mcp", RedirectURI: "https://gohort.example.com/account/mcp/callback", PublicOnly: true}
-	if u, err := m.StartOAuthFor(st); err == nil {
-		t.Fatalf("discovery reached a loopback address under the hold: %s", u)
-	}
-	if _, ok := m.loadOAuthCfg(st.Server); ok {
-		t.Error("a client was registered under the hold")
-	}
-	st.PublicOnly = false
+	st := MCPOAuthStart{User: "alice", Server: "personal:alice/x", URL: rs.URL + "/mcp", RedirectURI: "https://gohort.example.com/account/mcp/callback"}
 	u, err := m.StartOAuthFor(st)
 	if err != nil || !strings.HasPrefix(u, as.URL+"/authorize") {
-		t.Fatalf("without the hold the flow should start: %q %v", u, err)
+		t.Fatalf("a server on this network should sign in: %q %v", u, err)
 	}
-	if oc, _ := m.loadOAuthCfg(st.Server); oc.PublicOnly {
-		t.Error("the client records a hold it was not given")
+	if _, err := mcpRefreshAccess(ctx, mcpOAuthConfig{TokenEndpoint: as.URL + "/token", ClientID: "c"}, mcpOAuthToken{RefreshToken: "r"}); err != nil {
+		t.Errorf("a refresh on this network: %v", err)
 	}
-	// A held client's token refreshes are held too.
-	if _, err := mcpRefreshAccess(context.Background(), mcpOAuthConfig{TokenEndpoint: as.URL + "/token", ClientID: "c", PublicOnly: true}, mcpOAuthToken{RefreshToken: "r"}); err == nil {
-		t.Error("a held client's refresh reached a loopback address")
+	if _, err := mcpRefreshAccess(ctx, mcpOAuthConfig{TokenEndpoint: metadataAS + "/token", ClientID: "c"}, mcpOAuthToken{RefreshToken: "r"}); err == nil || !strings.Contains(err.Error(), "cloud metadata") {
+		t.Errorf("a refresh to the metadata address: %v", err)
 	}
-	if _, err := mcpRefreshAccess(context.Background(), mcpOAuthConfig{TokenEndpoint: as.URL + "/token", ClientID: "c"}, mcpOAuthToken{RefreshToken: "r"}); err != nil {
-		t.Errorf("an unheld refresh: %v", err)
+	if _, err := mcpExchangeCode(ctx, mcpOAuthConfig{TokenEndpoint: metadataAS + "/token", ClientID: "c"}, "code", "v", st.RedirectURI); err == nil || !strings.Contains(err.Error(), "cloud metadata") {
+		t.Errorf("a code exchange at the metadata address: %v", err)
+	}
+	if _, err := m.StartOAuthFor(MCPOAuthStart{User: "alice", Server: "personal:alice/bad", URL: bad.URL + "/mcp", RedirectURI: st.RedirectURI}); err == nil {
+		t.Error("sign-in went ahead with the metadata address as its authorization server")
+	}
+	if _, ok := m.loadOAuthCfg("personal:alice/bad"); ok {
+		t.Error("a client was registered at the metadata address")
 	}
 	// And no administrator's server name can be taken for one.
 	if _, err := m.StartOAuthFor(MCPOAuthStart{User: "alice", Server: "jira", URL: rs.URL + "/mcp", RedirectURI: st.RedirectURI}); err == nil {

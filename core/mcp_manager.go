@@ -1382,9 +1382,6 @@ type MCPOAuthStart struct {
 	// provider made it confidential. Blank registers one. Scopes, when set,
 	// replace the ones discovery advertises.
 	ClientID, ClientSecret, Scopes string
-	// PublicOnly holds discovery, registration and every token request,
-	// refreshes included, to public addresses.
-	PublicOnly bool
 }
 
 // StartOAuthFor is StartOAuth for one of those. The endpoints come from
@@ -1404,11 +1401,8 @@ func (m *MCPManager) StartOAuthFor(st MCPOAuthStart) (string, error) {
 // startOAuth is both: cfg is the server, st who is signing in and how (its
 // Server and URL are cfg's).
 func (m *MCPManager) startOAuth(cfg MCPServerConfig, st MCPOAuthStart) (string, error) {
-	server, user, redirectURI, publicOnly := cfg.Name, st.User, st.RedirectURI, st.PublicOnly
+	server, user, redirectURI := cfg.Name, st.User, st.RedirectURI
 	base := context.Background()
-	if publicOnly {
-		base = mcpPublicOnly(base)
-	}
 	// A person's own server has no record to set endpoints on, and its
 	// client is one the provider registers or one its owner did.
 	personal := !mcpNameRE.MatchString(server)
@@ -1473,7 +1467,6 @@ func (m *MCPManager) startOAuth(cfg MCPServerConfig, st MCPOAuthStart) (string, 
 			disc.RegisteredRedirects = all
 			disc.RegisteredName = ServiceName()
 		}
-		disc.PublicOnly = publicOnly
 		oc = disc
 		m.saveOAuthCfg(server, oc)
 	}
