@@ -188,6 +188,9 @@ func (T *OrchestrateApp) deploymentSettingsGet(c *jsonapi.Call) (any, error) {
 		out[setting] = effectiveDeploymentDefault(RootDB, setting)
 		out[setting+"_max"] = effectiveDeploymentMaximum(RootDB, setting)
 	}
+	for key, n := range sharedAgentsFollowing(RootDB) {
+		out[key+"_following"] = n.line()
+	}
 	return out, nil
 }
 
@@ -246,6 +249,12 @@ func deploymentSettingsSection() ui.Section {
 		spec := triSettings[s.key]
 		fields = append(fields,
 			ui.FormField{Type: "header", Label: s.label, Help: s.help},
+		)
+		if shareDefaults[s.key] {
+			fields = append(fields, ui.FormField{Field: s.key + "_following", Type: "readonly", Label: "Shared agents",
+				Detail: "Agents shared with at least one person or team, or with everyone. Those following the default change when it does. Those whose owner chose keep that choice."})
+		}
+		fields = append(fields,
 			// NO help line on either. The labels are the words, the heading
 			// above them says what the setting is, and the ⓘ has the rest. A
 			// line that repeats its own label is a line the reader learns to
@@ -320,4 +329,81 @@ var deploymentSettingOrder = []struct {
 		"Whether somebody the agent is shared with reads its notes."},
 	{defaultShareUploads, "A shared agent's uploads",
 		"Whether somebody the agent is shared with reaches files uploaded to it."},
+}
+
+// shareDefaults are the defaults for what somebody an agent is shared with
+// reaches. Under each, the page says how many shared agents follow it, which
+// is how many a change to it would change.
+var shareDefaults = map[string]bool{
+	defaultShareCortex:    true,
+	defaultShareReference: true,
+	defaultShareNotes:     true,
+	defaultShareUploads:   true,
+}
+
+// followCount is the shared agents on one share default: how many follow it,
+// and how many have an answer of their own.
+type followCount struct{ following, own int }
+
+// line is the count as the page says it.
+func (n followCount) line() string {
+	if n.following+n.own == 0 {
+		return "No agent is shared yet."
+	}
+	agents := func(k int) string {
+		if k == 1 {
+			return "1 shared agent"
+		}
+		return fmt.Sprintf("%d shared agents", k)
+	}
+	follow := "follow"
+	if n.following == 1 {
+		follow = "follows"
+	}
+	line := fmt.Sprintf("%s %s this default", agents(n.following), follow)
+	switch {
+	case n.own == 1:
+		line += "; 1 chose its own"
+	case n.own > 1:
+		line += fmt.Sprintf("; %d chose their own", n.own)
+	}
+	return line + "."
+}
+
+// sharedAgentsFollowing counts, for each share default, the agents shared with
+// somebody that follow it and those that answer for themselves. An agent's
+// answer is its own setting or, before there was one, its legacy flag: the
+// same two rungs resolveSettingRaw reads above the default.
+//
+// A walk over every user's agents, as the admin's agent list does: read when
+// an admin opens the page, never on a turn.
+func sharedAgentsFollowing(db Database) map[string]followCount {
+	out := map[string]followCount{}
+	for key := range shareDefaults {
+		out[key] = followCount{}
+	}
+	if db == nil {
+		return out
+	}
+	for _, u := range AuthListUsers(db) {
+		udb := UserDB(db, u.Username)
+		if udb == nil {
+			continue
+		}
+		for _, a := range listAgents(udb, u.Username) {
+			if !isShareableAgent(a, u.Username) || (len(a.AllowedUsers) == 0 && !a.Everyone) {
+				continue
+			}
+			for key := range shareDefaults {
+				spec, n := triSettings[key], out[key]
+				if _, said := spec.legacy(a); said || strings.TrimSpace(spec.own(a)) != "" {
+					n.own++
+				} else {
+					n.following++
+				}
+				out[key] = n
+			}
+		}
+	}
+	return out
 }

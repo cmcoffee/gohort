@@ -4,6 +4,7 @@ package orchestrate
 // between them.
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -346,5 +347,76 @@ func TestAnAgentIsNotOfferedWhatTheMaximumForbids(t *testing.T) {
 	setDeploymentSetting(db, deploymentMaximum, defaultWorkspaceNetwork, "")
 	if line = settingSource(db, AgentRecord{ID: "a", Owner: "alice"}, defaultWorkspaceNetwork); strings.Contains(line, "Limit") {
 		t.Errorf("an unconstrained setting talks about a limit: %q", line)
+	}
+}
+
+// Under each share default the page says how many shared agents follow it:
+// the agents a change to it would change. An agent shared with nobody is not
+// counted, nor is a sub-agent; one whose owner answered, by the setting or by
+// the legacy flag before it, is counted as its own.
+func TestTheShareDefaultsSayHowManySharedAgentsFollowThem(t *testing.T) {
+	root := deploymentTestDB(t)
+	AuthSetUser(root, "alice", "pw", false)
+	AuthSetUser(root, "bob", "pw", false)
+	save := func(owner string, rec AgentRecord) {
+		rec.Owner, rec.OrchestratorPrompt = owner, "p"
+		if _, err := saveAgent(UserDB(root, owner), rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("alice", AgentRecord{ID: "follows", Name: "Follows", AllowedUsers: []string{"bob"}})
+	save("alice", AgentRecord{ID: "everyone", Name: "Everyone", Everyone: true})
+	save("alice", AgentRecord{ID: "chose", Name: "Chose", AllowedUsers: []string{"bob"}, ShareCortex: settingOff})
+	save("bob", AgentRecord{ID: "legacy", Name: "Legacy", AllowedUsers: []string{"alice"}, ShareHoldCortex: true})
+	save("bob", AgentRecord{ID: "unshared", Name: "Unshared"})
+	save("alice", AgentRecord{ID: "sub", Name: "Sub", AllowedUsers: []string{"bob"}, OwnedBy: "follows"})
+
+	got := sharedAgentsFollowing(root)
+	if got[defaultShareCortex] != (followCount{following: 2, own: 2}) {
+		t.Errorf("standing thread: %+v", got[defaultShareCortex])
+	}
+	if got[defaultShareReference] != (followCount{following: 4}) {
+		t.Errorf("attached knowledge: %+v", got[defaultShareReference])
+	}
+	for n, want := range map[followCount]string{
+		{}:                     "No agent is shared yet.",
+		{following: 1}:         "1 shared agent follows this default.",
+		{following: 2, own: 1}: "2 shared agents follow this default; 1 chose its own.",
+		{following: 0, own: 3}: "0 shared agents follow this default; 3 chose their own.",
+	} {
+		if n.line() != want {
+			t.Errorf("%+v reads %q, want %q", n, n.line(), want)
+		}
+	}
+
+	// The page shows it under each share default, and only there.
+	panel := deploymentSettingsSection().Body.(ui.FormPanel)
+	shown := map[string]bool{}
+	for _, f := range panel.Fields {
+		if strings.HasSuffix(f.Field, "_following") {
+			if f.Type != "readonly" {
+				t.Errorf("%s is a %q, which a save would send back", f.Field, f.Type)
+			}
+			shown[strings.TrimSuffix(f.Field, "_following")] = true
+		}
+	}
+	for key := range triSettings {
+		if shown[key] != shareDefaults[key] {
+			t.Errorf("%s: count shown %v", key, shown[key])
+		}
+	}
+	// Sign-ins and agents in one store, as a deployment keeps them.
+	prevBase, prevAuth := orchestrateBaseDB, AuthDB
+	orchestrateBaseDB, AuthDB = root, func() Database { return root }
+	t.Cleanup(func() { orchestrateBaseDB, AuthDB = prevBase, prevAuth })
+	AuthSetUser(root, "boss", "pw", true)
+	w := httptest.NewRecorder()
+	routed(&OrchestrateApp{AppCore: AppCore{DB: root}})(w, withSession(httptest.NewRequest("GET", "/api/console/deployment-settings", nil), "boss"))
+	var page map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if line := page[defaultShareCortex+"_following"]; line != "2 shared agents follow this default; 2 chose their own." {
+		t.Errorf("the page reads %q", line)
 	}
 }
