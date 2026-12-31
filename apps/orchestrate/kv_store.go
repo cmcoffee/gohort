@@ -770,14 +770,3 @@ func kvPanel(a kvAt) map[string]any {
 		},
 	}
 }
-
-// kvStoreSwitchArg is the key-value store switch an agent tool was given:
-// disable_kv_store, or disable_ledger, its name before 0.9.1396, which an
-// agent or Builder that learned the old name still sends.
-func kvStoreSwitchArg(args map[string]any) (bool, bool) {
-	if v, ok := args["disable_kv_store"].(bool); ok {
-		return v, true
-	}
-	v, ok := args["disable_ledger"].(bool)
-	return v, ok
-}

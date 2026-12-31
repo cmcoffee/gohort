@@ -615,23 +615,34 @@ func TestATaskRunIsToldWhatItsNotesAreFor(t *testing.T) {
 }
 
 // The switch is disable_kv_store to everyone who reads it, while its Go name
-// stays DisableLedger, which is what gob matches a saved agent's field by. An
-// agent tool still takes the old disable_ledger, which an agent or Builder
-// that learned it sends.
+// stays DisableLedger, which is what gob matches a saved agent's field by.
 func TestTheKVStoreSwitchIsNamedForTheStore(t *testing.T) {
 	b, _ := json.Marshal(AgentRecord{DisableLedger: true})
 	if !strings.Contains(string(b), `"disable_kv_store":true`) || strings.Contains(string(b), "disable_ledger") {
 		t.Errorf("the switch's JSON: %s", b)
 	}
-	for _, args := range []map[string]any{{"disable_kv_store": true}, {"disable_ledger": true}} {
-		if v, ok := kvStoreSwitchArg(args); !ok || !v {
-			t.Errorf("%v read as %v %v", args, v, ok)
-		}
+}
+
+// create_agent and update_agent take the switch as disable_kv_store, its
+// only name: disable_ledger, the name before 0.9.1396, is not read.
+func TestTheAgentToolsTakeTheKVStoreSwitch(t *testing.T) {
+	if !agentRecordFromArgs(map[string]any{"disable_kv_store": true}).DisableLedger {
+		t.Error("create_agent did not switch the store off")
 	}
-	if v, ok := kvStoreSwitchArg(map[string]any{"disable_kv_store": false, "disable_ledger": true}); !ok || v {
-		t.Errorf("the new name wins over the old: %v %v", v, ok)
+	if agentRecordFromArgs(map[string]any{"disable_ledger": true}).DisableLedger {
+		t.Error("create_agent read the old name")
 	}
-	if _, ok := kvStoreSwitchArg(map[string]any{}); ok {
-		t.Error("no switch given read as one")
+	rec := AgentRecord{}
+	mergeAgentArgs(&rec, map[string]any{"disable_kv_store": true})
+	if !rec.DisableLedger {
+		t.Error("update_agent did not switch the store off")
+	}
+	mergeAgentArgs(&rec, map[string]any{"disable_ledger": false})
+	if !rec.DisableLedger {
+		t.Error("update_agent read the old name")
+	}
+	mergeAgentArgs(&rec, map[string]any{"disable_kv_store": false})
+	if rec.DisableLedger {
+		t.Error("update_agent did not switch the store back on")
 	}
 }

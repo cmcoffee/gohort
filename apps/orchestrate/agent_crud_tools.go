@@ -1368,7 +1368,7 @@ func agentRecordFromArgs(args map[string]any) AgentRecord {
 	if v, ok := args["disable_inferred"].(bool); ok {
 		rec.DisableInferred = v
 	}
-	if v, ok := kvStoreSwitchArg(args); ok {
+	if v, ok := args["disable_kv_store"].(bool); ok {
 		rec.DisableLedger = v
 	}
 	if v, ok := args["keeps_memory"].(bool); ok {
@@ -1571,7 +1571,7 @@ func mergeAgentArgs(rec *AgentRecord, args map[string]any) {
 	if v, ok := args["disable_inferred"].(bool); ok {
 		rec.DisableInferred = v
 	}
-	if v, ok := kvStoreSwitchArg(args); ok {
+	if v, ok := args["disable_kv_store"].(bool); ok {
 		rec.DisableLedger = v
 	}
 	if v, ok := args["keeps_memory"].(bool); ok {
