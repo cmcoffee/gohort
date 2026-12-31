@@ -225,7 +225,8 @@ func mcpAddFields() []ui.FormField {
 		{Field: "name", Label: "Name", Required: true, Placeholder: "e.g. linear",
 			Help: "What to call it, written any way: it is saved in lowercase with _ between words. Its tools are named <name>_<tool>."},
 		{Field: "url", Label: "Address", Required: true, Placeholder: "https://mcp.example.com/mcp",
-			Help: "The server's Streamable HTTP endpoint. Public https addresses only."},
+			Help:   "The server's Streamable HTTP endpoint: https on the internet, http or https on this network.",
+			Detail: "Not the machine gohort itself runs on (localhost, 127.0.0.1): only an administrator's server may be there. A server on this machine is reached at its address on this network, or added by an administrator."},
 		{Field: "auth", Label: "Signs in with", Type: "select", Options: []ui.SelectOption{
 			{Value: "", Label: "Nothing: an open server"},
 			{Value: "bearer", Label: "A bearer token"},
