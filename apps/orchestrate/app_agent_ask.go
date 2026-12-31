@@ -67,8 +67,12 @@ func (T *OrchestrateApp) AppAgentAsk(ctx context.Context, owner, user, agentID, 
 	if e := strings.TrimSpace(agent.Effort); e != "" {
 		opts = append(opts, WithEffort(e))
 	}
+	// The lead only where the privacy gate allows it, as on a chat turn
+	// (leadPermitted): an agent forced Private stays on the worker unless every
+	// model is declared private. Choosing the lead on LeadModel alone sent a
+	// Private agent's asks to a model that may be a third party's.
 	call := T.WorkerChat
-	if agent.LeadModel {
+	if agent.LeadModel && (AllLLMsPrivate() || !agentForcesPrivate(agent)) {
 		call = T.LeadChat
 	}
 	resp, err := call(ctx, []Message{{Role: "system", Content: sys}, {Role: "user", Content: prompt}}, opts...)

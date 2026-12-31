@@ -125,3 +125,43 @@ func TestAnAppsAgentRunTellsItsSourcesWhoItIsFor(t *testing.T) {
 	// sent it work): for them.
 	check(t.Context(), "carol", "carol")
 }
+
+// An app ask runs on the lead only where the privacy gate allows it, as a
+// chat turn does: an agent forced Private answers from the worker however its
+// lead setting reads, unless every model is declared private. It chose the
+// lead on the lead setting alone, so a Private agent's asks went to a model
+// that may be a third party's.
+func TestAPrivateAgentsAskStaysOnTheWorker(t *testing.T) {
+	root := depStores(t, "alice")
+	worker := &FakeLLM{Turns: []FakeTurn{{Content: "from the worker"}, {Content: "from the worker"}, {Content: "from the worker"}}}
+	lead := &FakeLLM{Turns: []FakeTurn{{Content: "from the lead"}, {Content: "from the lead"}, {Content: "from the lead"}}}
+	app := &OrchestrateApp{AppCore: AppCore{DB: root, LLM: worker, LeadLLM: lead}}
+	udb := UserDB(root, "alice")
+	for _, a := range []AgentRecord{
+		{ID: "open", Owner: "alice", Name: "Open", OrchestratorPrompt: "Answer.", LeadModel: true},
+		{ID: "sealed", Owner: "alice", Name: "Sealed", OrchestratorPrompt: "Answer.", LeadModel: true, ForcePrivate: true},
+	} {
+		if _, err := saveAgent(udb, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ask := func(agent string) string {
+		t.Helper()
+		text, _, err := app.AppAgentAsk(context.Background(), "alice", "", agent, "hi", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	if got := ask("open"); got != "from the lead" {
+		t.Errorf("an agent set to the lead answered %q", got)
+	}
+	if got := ask("sealed"); got != "from the worker" {
+		t.Errorf("an agent forced Private answered %q: it reached the lead", got)
+	}
+	SetAllLLMsPrivate(true)
+	if got := ask("sealed"); got != "from the lead" {
+		t.Errorf("with every model declared private, the lead is allowed: %q", got)
+	}
+}
