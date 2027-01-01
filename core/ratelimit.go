@@ -136,7 +136,22 @@ func (r *RateLimiter) Spent(key string) bool {
 // bare TCP address either: behind a reverse proxy every caller shares the
 // proxy's, so one source failing its way to the limit locked out every other
 // caller, which made the limiter a way to deny service.
+//
+// An IPv6 address is taken as its /64, as a sign-in is counted
+// (loginSource): one host is handed the whole block, so counting single
+// addresses gave it a fresh identity per request, past every per-source
+// limit, and let it fill a limiter's map until it refused everyone.
 func RequestSource(r *http.Request) string {
+	a := requestAddr(r)
+	if ip := net.ParseIP(a); ip != nil {
+		return loginSource(ip)
+	}
+	return a
+}
+
+// requestAddr is the caller's own address, not grouped: for showing or
+// passing on, where RequestSource is for counting.
+func requestAddr(r *http.Request) string {
 	if r == nil {
 		return ""
 	}

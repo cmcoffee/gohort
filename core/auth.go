@@ -227,6 +227,7 @@ type lockoutEntry struct {
 	Attempts int
 	LastFail time.Time
 	Locked   time.Time // when the lockout started; zero if not locked
+	Refused  bool      // a refusal during this lockout is in the activity log
 }
 
 var (
@@ -430,6 +431,7 @@ func recordFailedLogin(ip string) bool {
 
 	if entry.Attempts >= attemptsFor(ip) {
 		entry.Locked = time.Now()
+		entry.Refused = false
 		return true
 	}
 	return false
@@ -453,6 +455,21 @@ func isLockedOut(ip string) bool {
 		entry.Locked = time.Time{}
 		return false
 	}
+	return true
+}
+
+// firstRefusal reports whether this is the first sign-in refused by key's
+// current lockout, marking it told. The activity log takes one row per
+// lockout: a row per refused attempt let anyone locked out keep writing to
+// it as fast as they could post, with nothing capping the count.
+func firstRefusal(key string) bool {
+	lockoutMu.Lock()
+	defer lockoutMu.Unlock()
+	entry, ok := lockouts[key]
+	if !ok || entry.Locked.IsZero() || entry.Refused {
+		return false
+	}
+	entry.Refused = true
 	return true
 }
 
@@ -2246,7 +2263,9 @@ func LoginHandler(db Database) http.HandlerFunc {
 			for _, k := range keys {
 				if isLockedOut(k) && !(known && wideLockKey(k)) {
 					Log("[auth] locked out (%s) attempted login as %q from %s", k, username, ip)
-					RecordActivity(r, activity.SignInFailed, username, "refused: locked out after repeated failed attempts")
+					if firstRefusal(k) {
+						RecordActivity(r, activity.SignInFailed, username, "refused: locked out after repeated failed attempts (further attempts during this lockout are not listed)")
+					}
 					serveLoginPage(w, fmt.Sprintf("Too many failed attempts. Try again in %d minutes.", int(lockoutDuration().Minutes())))
 					return
 				}

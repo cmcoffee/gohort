@@ -5,6 +5,7 @@
 package core
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -122,5 +123,39 @@ func TestTooManyRequestsTellsTheClientWhenToRetry(t *testing.T) {
 	TooManyRequests(w, 0, "slow down")
 	if got := w.Header().Get("Retry-After"); got != "1" {
 		t.Errorf("Retry-After for a zero wait = %q, want 1", got)
+	}
+}
+
+// An IPv6 caller is counted by its /64, the block one host is handed: by
+// single address, it had a fresh identity per request, past every
+// per-source limit. What is shown or passed on stays the caller's own address.
+func TestAnIPv6CallerIsCountedByItsBlock(t *testing.T) {
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "[2001:db8:1:2::abcd]:5555"
+	other := httptest.NewRequest("GET", "/", nil)
+	other.RemoteAddr = "[2001:db8:1:2:ffff::1]:6666"
+	if a, b := RequestSource(r), RequestSource(other); a != b || a != "2001:db8:1:2::/64" {
+		t.Errorf("two addresses in one /64 counted apart: %q, %q", a, b)
+	}
+	if got := requestAddr(r); got != "2001:db8:1:2::abcd" {
+		t.Errorf("the caller's own address was grouped: %q", got)
+	}
+	v4 := httptest.NewRequest("GET", "/", nil)
+	v4.RemoteAddr = "198.51.100.7:1234"
+	if got := RequestSource(v4); got != "198.51.100.7" {
+		t.Errorf("an IPv4 caller was changed: %q", got)
+	}
+	// So a limiter holds one host whatever address it sends from.
+	lim := NewRateLimiter(2, time.Minute)
+	n := 0
+	for i := 0; i < 10; i++ {
+		q := httptest.NewRequest("GET", "/", nil)
+		q.RemoteAddr = fmt.Sprintf("[2001:db8:1:2::%x]:1", i+1)
+		if lim.Allow(RequestSource(q)) {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("one /64 got %d requests past a limit of 2", n)
 	}
 }

@@ -218,8 +218,14 @@ func ssoCallbackHandler(db Database) http.HandlerFunc {
 		state := q.Get("state")
 		if e := q.Get("error"); e != "" {
 			desc := strings.TrimSpace(strings.SplitN(q.Get("error_description"), "\n", 2)[0])
-			Log("[auth] Microsoft sign-in came back with %s: %s", e, desc)
-			RecordActivity(r, activity.SignInFailed, "", "Microsoft sign-in refused at Microsoft: "+e)
+			e = truncForLog(e, 80)
+			Log("[auth] Microsoft sign-in came back with %s: %s", e, truncForLog(desc, 200))
+			// Listed only for a sign-in started here: this address takes a
+			// request from anyone, with no state needed, and a row for each
+			// was the activity log growing at a stranger's pace.
+			if _, started := ssoPeek(state); started {
+				RecordActivity(r, activity.SignInFailed, "", "Microsoft sign-in refused at Microsoft: "+e)
+			}
 			serveLoginPage(w, "Microsoft did not sign you in: "+firstNonEmpty(desc, e))
 			return
 		}

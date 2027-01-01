@@ -274,6 +274,20 @@ func TestASignInIsRefusedWhenItIsNotThisBrowsersOrThisDirectorys(t *testing.T) {
 		if !strings.Contains(page, "AADSTS65004: the person declined") || strings.Contains(page, "Trace ID") {
 			t.Errorf("page %q", page)
 		}
+		if !strings.Contains(f.activity(activity.SignInFailed), "refused at Microsoft: access_denied") {
+			t.Errorf("a refusal of a sign-in started here is not listed: %s", f.activity(activity.SignInFailed))
+		}
+	})
+	// The callback takes a request from anyone, needing no state; one that
+	// answers no sign-in started here is not listed, or anybody could fill
+	// the activity log at their own pace.
+	t.Run("an error for no sign-in started here", func(t *testing.T) {
+		for i := 0; i < 3; i++ {
+			f.back(t, f.browser(), f.srv.URL+ssoCallbackPath+"?"+url.Values{"state": {"made-up"}, "error": {"made_up_error"}}.Encode())
+		}
+		if strings.Contains(f.activity(activity.SignInFailed), "made_up_error") {
+			t.Errorf("a stranger's error callback was listed: %s", f.activity(activity.SignInFailed))
+		}
 	})
 	t.Run("a linked account waiting for approval", func(t *testing.T) {
 		u := oidctest.User{OID: "oid-wait", PreferredUsername: "wait@example.test"}

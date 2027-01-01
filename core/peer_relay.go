@@ -505,7 +505,7 @@ func HandlePeerRelayInbound(w http.ResponseWriter, r *http.Request) {
 		Query:  r.URL.RawQuery,
 		Header: peerRelayHeaders(r.Header),
 		Body:   body,
-		Remote: RequestSource(r),
+		Remote: requestAddr(r),
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), peerRelayTimeout)
 	defer cancel()

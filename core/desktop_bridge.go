@@ -573,7 +573,7 @@ func HandleDesktopBridge(userOf func(r *http.Request) string) http.HandlerFunc {
 		}
 		client := &desktopClient{
 			user:    user,
-			source:  RequestSource(r),
+			source:  requestAddr(r),
 			conn:    conn,
 			pending: map[string]chan resultMsg{},
 		}
