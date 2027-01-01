@@ -550,6 +550,12 @@
     // Esc closes the modal; clicking the dim overlay does too.
     function openModal(title, bodyEl) {
       var overlay = el('div', {class: 'ui-pl-modal-overlay'});
+      // On the framework's ONE modal counter (core/ui prelude), as every
+      // other dialog is: pinned at the stylesheet's z-index 1000, this
+      // opened UNDER a dialog already open (a confirm, a picker) and that
+      // dialog's Escape closed this one with it.
+      overlay.setAttribute('data-ui-modal', '1');
+      if (window.uiNextModalZ) overlay.style.zIndex = String(window.uiNextModalZ());
       var modal = el('div', {class: 'ui-pl-modal'});
       // × in upper-right corner, no button-styled "Close" in header.
       var closeBtn = el('button', {
@@ -564,9 +570,11 @@
       var footer = null;
       overlay.appendChild(modal);
       document.body.appendChild(overlay);
+      var released = false;
       function close() {
         overlay.remove();
         document.removeEventListener('keydown', onKey);
+        if (!released) { released = true; if (window.uiReleaseModalZ) window.uiReleaseModalZ(); }
       }
       // Esc closes — but only when focus is on the body / a button,
       // never on an input or textarea. A stray Escape from a form
@@ -578,6 +586,13 @@
       function onKey(ev) {
         if (ev.key !== 'Escape') return;
         if (Date.now() - openedAt < 200) return;
+        // The TOP dialog only: each open one listens, so without this one
+        // Escape closed the whole stack.
+        var mine = Number(overlay.style.zIndex) || 0;
+        var others = document.querySelectorAll('[data-ui-modal]');
+        for (var i = 0; i < others.length; i++) {
+          if ((Number(others[i].style.zIndex) || 0) > mine) return;
+        }
         var a = document.activeElement;
         if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' ||
                   a.tagName === 'SELECT' || a.isContentEditable)) {
