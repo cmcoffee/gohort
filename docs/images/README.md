@@ -33,7 +33,7 @@ a colour emoji font (Noto Color Emoji) or the icons draw as empty boxes.
 The agent turn was retaken 2026-10-28, the same assistant and question at
 1440 x 640, after the composer and the conversation column changed. Two things
 that shot needs: the worker pointed at a model server that calls tools (not
-another instance's Ollama proxy, which drops tool definitions), and
+the Ollama-protocol proxy gohort had then, which dropped tool definitions), and
 transcription and speech turned on, or the mic and the read-aloud switch are
 absent from the composer. The emoji font came from the distribution's
 google-noto-emoji-color-fonts package, unpacked into a private font directory

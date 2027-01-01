@@ -64,7 +64,7 @@ Sign in to the web dashboard and visit **/admin**. Almost every operational sett
 - Embeddings, STT, image generation, web search, SMTP: each with a **Test connectivity** button
 - Costs tab: spend chart, per-tier rates, cost-by-source breakdown
 - Tuning tab: framework knobs (timeouts, caps, budgets) with revert-to-default
-- Ollama proxy, vector index stats
+- Vector index stats
 - Maintenance one-shots, scheduled tasks
 - User management, default apps, signup policy, lockout
 
@@ -186,7 +186,6 @@ For models without native tool support, turn off **Native tool calling** on the 
 | `hello` | Minimal scaffold app: canonical reference for authoring a new app with the declarative `core/ui` framework |
 | `mcpserver` | MCP server (inbound): exposes gohort agents to an external MCP client (e.g. Claude Desktop) over a bridge-key-authenticated JSON-RPC endpoint: `tools/list` advertises agent dispatch + recent-results, `tools/call` runs a gohort agent and returns its reply |
 | `customapps` | Generic host for data-driven apps: a page composed from `core/ui` primitives is stored as JSON (`AppSpec`) and served via `RenderPageJSON`, backed by a per-app record store with generic CRUD. Builder authors these with `app_def`: declarative sections (form, table, display, chart, actions, chat, workbench, **pipeline**, or a raw HTML canvas), sandboxed data-source / action scripts, scheduled self-updating actions, and per-user sharing with signed-in people and teams (every opener is someone the deployment knows; the anonymous link was removed). A `pipeline` section proxies to core's run surface, so an app can submit a run, stream its stages, and keep its history |
-| `ollama_proxy` | Ollama-protocol proxy on its own port, for clients that speak only Ollama; the OpenAI shape is `openai_api` |
 | `extensions` | A user's outward reach: their own API credentials, connected accounts (per-user OAuth/MCP), authored tools, **skills** (incl. their if / else if / else conditions), and the global-tool catalog they opt into. The user-namespace counterpart to admin's global management; everything here is scoped to the calling user. Mounted at `/extensions` |
 | `publish` | Where finished documents go: the deployment's destinations (Confluence, webhook, agent destinations, set up by an administrator in the Publishing app's settings) and each person's own **publishing targets** (Extensions > Publishing targets: one of their API or MCP integrations, or an agent, with an instruction). Any document surface publishes through `core/docs`; a document's table of contents and links to its own sections are rebuilt for each destination, and a running publish reports its steps. See `docs/design/publishing.md` |
 | `filestore` | Folders on this server an agent can search, as a named store with retention ([guide](file-stores.md)) |
@@ -334,7 +333,6 @@ gohort/
 │   ├── hello/               # Minimal scaffold app — canonical core/ui reference
 │   ├── knowledge/           # Document Collections — RAG buckets agents attach to (upload, autofill, filter rules)
 │   ├── mcpserver/           # MCP server (inbound) — expose gohort agents to an external MCP client (e.g. Claude Desktop)
-│   ├── ollama_proxy/        # Ollama-compatible HTTP proxy
 │   ├── orchestrate/         # Agency — agent fleet runner, plan-driven authoring, memory + knowledge per (user, agent), skill activation, sub-agent dispatch
 │   ├── scribe/              # Writing app: living guides with an AI co-author
 │   └── servitor/            # SSH-based system investigator with plan-driven flow + xterm terminal pane

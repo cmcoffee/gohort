@@ -19,9 +19,8 @@
 //
 // A bare agent name or chat id resolves the same way. Anything else is
 // refused: the raw models ("worker", "lead") were served here once, with no
-// agent in front, and nobody used them; the raw worker model is the model
-// proxy's (apps/ollama_proxy), and the paid lead model is not lent raw at
-// all. A name that matched nothing used to fall through to the raw worker,
+// agent in front, and nobody used them; neither model is lent raw, the
+// Ollama-protocol proxy that lent the worker was removed too (0.9.1426). A name that matched nothing used to fall through to the raw worker,
 // which answered plausibly with no persona, tools or thread.
 //
 // Both routes stream tokens as they generate. A turn that reaches for tools
@@ -42,9 +41,7 @@
 // two surfaces cannot disagree.
 //
 // Mounted by the blank import in agents.go, hidden from the dashboard (no
-// human-facing page, only the machine endpoint). The Ollama-protocol proxy
-// (apps/ollama_proxy) is the raw worker model's, for clients that speak
-// Ollama, with the key an administrator sets for it.
+// human-facing page, only the machine endpoint).
 package openaiapi
 
 import (

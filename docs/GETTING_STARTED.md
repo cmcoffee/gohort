@@ -86,11 +86,6 @@ Programs use an API key: on the **Account** page, under API keys, press
 
 The secret is shown once, when the key is made; copy it then.
 
-The Ollama-compatible model proxy, the worker model with no agent in front,
-takes no one's own key. Programs on the gohort machine use it with no key;
-for programs on other machines an administrator sets one key for it under
-**Administrator › Integrations › Ollama Proxy**, with its limits beside it.
-
 On `/v1`, agents think as they are set to. A caller with someone waiting on
 a voice line sends `"reasoning_effort": "none"` to skip thinking.
 

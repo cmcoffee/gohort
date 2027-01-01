@@ -139,9 +139,9 @@ const (
 )
 
 // keyKindDoors are the features a key of each kind is made of. There is no
-// raw-models kind: the model proxy takes the one key an administrator sets
-// for it (apps/ollama_proxy), and /v1 serves agents only. A raw-models key
-// made before opens nothing now.
+// raw-models kind: nothing lends a model raw (the Ollama-protocol proxy was
+// removed in 0.9.1426), and /v1 serves agents only. A raw-models key made
+// before opens nothing now.
 var keyKindDoors = map[string][]string{
 	KeyKindAgents:  {"openai"},
 	KeyKindMCP:     {"mcp"},

@@ -27,7 +27,7 @@ root POST /api/apps "{}"
 alice GET /api/settings ""
   403 forbidden
 root GET /api/settings ""
-  200 {"_proxy_key_state":"Not set: nothing from another machine gets in.","allow_signup":false,"api_key_allow_query":false,"channel_default_wake_rules":"WAKE when the incoming message mentions or addresses... (1150 bytes, sha1 e0f8e4761ca2073eb05f5496e423dd58adc82e7d)
+  200 {"allow_signup":false,"api_key_allow_query":false,"channel_default_wake_rules":"WAKE when the incoming message mentions or addresses the agent by name, including common nicknames or misspellings of th... (933 bytes, sha1 2112c527ea9d1a9bfc924898b658d57031393f7c)
 (signed out) GET /api/settings?app=/nope ""
   403 forbidden
 alice GET /api/settings?app=/nope ""
@@ -154,9 +154,7 @@ root PATCH /api/settings "{\"timezone\":\"UTC\"}"
   200 {"status":"updated"}
 root PATCH /api/settings "{\"timezone\":\"\"}"
   200 {"status":"updated"}
-root PATCH /api/settings "{\"ollama_proxy_bind\":\"10.0.0.1\"}"
-  400 ollama_proxy_bind must be 127.0.0.1 (this machine only) or 0.0.0.0 (all interfaces)
-root PATCH /api/settings "{\"ollama_proxy_port\":11500,\"ollama_proxy_bind\":\"127.0.0.1\",\"fetch_cache_quota_mb\":0}"
+root PATCH /api/settings "{\"fetch_cache_quota_mb\":0}"
   200 {"status":"updated"}
 root PATCH /api/settings "{\"channel_wake_rules\":\"  wake on mention  \"}"
   200 {"status":"updated"}
@@ -181,7 +179,7 @@ root PATCH /api/settings "{\"tune_account_key_lifetime\":90}"
 root PATCH /api/settings?app=/nope "{\"tune_account_key_lifetime\":3650}"
   200 {"status":"updated"}
 root GET /api/settings ""
-  200 {"_proxy_key_state":"Not set: nothing from another machine gets in.","allow_signup":true,"api_key_allow_query":false,"channel_default_wake_rules":"WAKE when the incoming message mentions or addresses ... (1247 bytes, sha1 8776f2f4de88896faebfbc951acf5c47ba0685f0)
+  200 {"allow_signup":true,"api_key_allow_query":false,"channel_default_wake_rules":"WAKE when the incoming message mentions or addresses the agent by name, including common nicknames or misspellings of tha... (1004 bytes, sha1 d785d0a3e94266337bee26a4c0c09e3fe055558f)
 alice POST /api/settings/reset-tunables ""
   403 forbidden
 root POST /api/settings/reset-tunables?category=nope ""
@@ -206,7 +204,7 @@ root POST /api/cost-rates "{}"
   405 method not allowed
 root GET /api/cost-rates ""
   200 {"worker_input_per_1k":0.0015,"worker_output_per_1k":0,"lead_input_per_1k":0.003,"lead_output_per_1k":0.009,"cache_read_multiplier":0.1,"cache_write_multiplier":1.25,"configured":true,"worker_input_per_1m":1.5,"worker_output_per_1m":0,"lead_input_per_1m":3,"lead_output_per_1m":9}
-activity log, 35 entries:
+activity log, 33 entries:
   settings root: cleared timezone (host zone; applies on restart)
   settings root: reverted tunables to defaults (app="/nope")
   settings root: reverted tunables to defaults (category="")
@@ -223,8 +221,6 @@ activity log, 35 entries:
   settings root: set lockout_minutes=30
   settings root: set max_login_attempts=7
   settings root: set notify_from="ops@example.test"
-  settings root: set ollama_proxy_bind=127.0.0.1
-  settings root: set ollama_proxy_port=11500
   settings root: set password_min_length=12
   settings root: set password_require_special=off
   settings root: set service_name="Example"

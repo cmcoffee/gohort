@@ -2,7 +2,6 @@ package admin
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,7 +11,6 @@ import (
 	"github.com/cmcoffee/gohort/core/deps"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/look"
-	"github.com/cmcoffee/gohort/core/modelaccess"
 	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/gohort/core/ui"
 )
@@ -169,8 +167,8 @@ func (a *AdminApp) handleGetSettings(c *jsonapi.Call) (any, error) {
 		}
 		return resp, nil
 	}
-	var allow_signup, ollama_proxy_enabled bool
-	var session_days, session_absolute_days, max_attempts, lockout_minutes, ollama_proxy_port, fetch_cache_quota_mb int
+	var allow_signup bool
+	var session_days, session_absolute_days, max_attempts, lockout_minutes, fetch_cache_quota_mb int
 	var service_name, external_url, notify_from string
 	a.db.Get(WebTable, "allow_signup", &allow_signup)
 	a.db.Get(WebTable, "session_days", &session_days)
@@ -187,13 +185,6 @@ func (a *AdminApp) handleGetSettings(c *jsonapi.Call) (any, error) {
 	a.db.Get(WebTable, "service_name", &service_name)
 	a.db.Get(WebTable, "external_url", &external_url)
 	a.db.Get(WebTable, "notify_from", &notify_from)
-	a.db.Get(WebTable, "ollama_proxy_enabled", &ollama_proxy_enabled)
-	a.db.Get(WebTable, "ollama_proxy_port", &ollama_proxy_port)
-	var ollama_proxy_bind string
-	a.db.Get(WebTable, "ollama_proxy_bind", &ollama_proxy_bind)
-	if ollama_proxy_bind == "" {
-		ollama_proxy_bind = "127.0.0.1" // matches the proxy's own default
-	}
 	// Presence again: 0 is the documented "disables caching", and showing an
 	// operator who chose it the 100 default would have the next save of this
 	// panel turn the cache back on.
@@ -212,45 +203,6 @@ func (a *AdminApp) handleGetSettings(c *jsonapi.Call) (any, error) {
 	if lockout_minutes == 0 {
 		lockout_minutes = 15
 	}
-	// Build the proxy URL from the configured port and external host (if set).
-	// A loopback-bound proxy answers on localhost and nowhere else, so showing
-	// the deployment's external hostname there would hand the operator a URL
-	// that cannot work and read as the endpoint being broken.
-	//
-	// Worked on its own copy: this used to blank external_url itself, which
-	// is also what this GET returns for the Site Settings form, so the next
-	// save of any panel wrote an empty External URL back (breaking email
-	// links and OAuth redirects).
-	var proxy_url string
-	if ollama_proxy_port > 0 {
-		host := "localhost"
-		proxy_host_src := external_url
-		if ollama_proxy_bind == "127.0.0.1" {
-			proxy_host_src = ""
-		}
-		if proxy_host_src != "" {
-			// Strip scheme and path, keep just the hostname.
-			h := strings.TrimRight(proxy_host_src, "/")
-			h = strings.TrimPrefix(h, "https://")
-			h = strings.TrimPrefix(h, "http://")
-			if slash := strings.Index(h, "/"); slash >= 0 {
-				h = h[:slash]
-			}
-			if colon := strings.Index(h, ":"); colon >= 0 {
-				h = h[:colon]
-			}
-			if h != "" {
-				host = h
-			}
-		}
-		proxy_url = fmt.Sprintf("http://%s:%d", host, ollama_proxy_port)
-	}
-	// Only expose proxy config when Ollama is the active provider.
-	ollama_active := OllamaBackendFunc != nil
-	if ollama_active {
-		_, m, _ := OllamaBackendFunc()
-		ollama_active = m != ""
-	}
 	ui_theme := AuthGetUITheme(a.db)
 	if ui_theme == "" {
 		ui_theme = "indigo"
@@ -262,26 +214,18 @@ func (a *AdminApp) handleGetSettings(c *jsonapi.Call) (any, error) {
 	var apiKeyAllowQuery string
 	a.db.Get(WebTable, "api_key_allow_query", &apiKeyAllowQuery)
 	resp := map[string]interface{}{
-		"api_key_allow_query":      apiKeyAllowQuery == "on",
-		"allow_signup":             allow_signup,
-		"session_days":             session_days,
-		"session_absolute_days":    session_absolute_days,
-		"max_login_attempts":       max_attempts,
-		"lockout_minutes":          lockout_minutes,
-		"password_min_length":      pwMin,
-		"password_require_special": pwSpecial != "off",
-		"service_name":             service_name,
-		"external_url":             external_url,
-		"notify_from":              notify_from,
-		"default_apps":             AuthGetDefaultApps(a.db),
-		"ollama_proxy_enabled":     ollama_proxy_enabled,
-		"ollama_proxy_port":        ollama_proxy_port,
-		"ollama_proxy_bind":        ollama_proxy_bind,
-		// The proxy's key is never sent back: blank on the form keeps it.
-		"ollama_proxy_key":           "",
-		"_proxy_key_state":           proxyKeyState(),
-		"ollama_proxy_url":           proxy_url,
-		"ollama_active":              ollama_active,
+		"api_key_allow_query":        apiKeyAllowQuery == "on",
+		"allow_signup":               allow_signup,
+		"session_days":               session_days,
+		"session_absolute_days":      session_absolute_days,
+		"max_login_attempts":         max_attempts,
+		"lockout_minutes":            lockout_minutes,
+		"password_min_length":        pwMin,
+		"password_require_special":   pwSpecial != "off",
+		"service_name":               service_name,
+		"external_url":               external_url,
+		"notify_from":                notify_from,
+		"default_apps":               AuthGetDefaultApps(a.db),
 		"fetch_cache_quota_mb":       fetch_cache_quota_mb,
 		"channel_wake_rules":         AuthGetChannelWakeRules(a.db),
 		"channel_default_wake_rules": AuthGetChannelDefaultWakeRules(a.db),
@@ -329,10 +273,6 @@ func (a *AdminApp) handleUpdateSettings(c *jsonapi.Call, raw json.RawMessage) (a
 		ExternalURL             *string   `json:"external_url,omitempty"`
 		NotifyFrom              *string   `json:"notify_from,omitempty"`
 		DefaultApps             *[]string `json:"default_apps,omitempty"`
-		OllamaProxyEnabled      *bool     `json:"ollama_proxy_enabled,omitempty"`
-		OllamaProxyPort         *int      `json:"ollama_proxy_port,omitempty"`
-		OllamaProxyBind         *string   `json:"ollama_proxy_bind,omitempty"`
-		OllamaProxyKey          *string   `json:"ollama_proxy_key,omitempty"`
 		FetchCacheQuotaMB       *int      `json:"fetch_cache_quota_mb,omitempty"`
 		ChannelWakeRules        *string   `json:"channel_wake_rules,omitempty"`
 		ChannelDefaultWakeRules *string   `json:"channel_default_wake_rules,omitempty"`
@@ -422,36 +362,6 @@ func (a *AdminApp) handleUpdateSettings(c *jsonapi.Call, raw json.RawMessage) (a
 	if req.DefaultApps != nil {
 		AuthSetDefaultApps(a.db, *req.DefaultApps)
 		adminChange(r, activity.Settings, "set default_apps=%v", *req.DefaultApps)
-	}
-	if req.OllamaProxyEnabled != nil {
-		a.db.Set(WebTable, "ollama_proxy_enabled", *req.OllamaProxyEnabled)
-		adminChange(r, activity.Settings, "set ollama_proxy_enabled=%v", *req.OllamaProxyEnabled)
-	}
-	if req.OllamaProxyPort != nil && *req.OllamaProxyPort >= 0 && *req.OllamaProxyPort <= 65535 {
-		a.db.Set(WebTable, "ollama_proxy_port", *req.OllamaProxyPort)
-		adminChange(r, activity.Settings, "set ollama_proxy_port=%d", *req.OllamaProxyPort)
-	}
-	// Blank keeps the key (the form never shows it); anything else replaces it.
-	if req.OllamaProxyKey != nil && strings.TrimSpace(*req.OllamaProxyKey) != "" {
-		modelaccess.SetProxyKey(*req.OllamaProxyKey)
-		adminChange(r, activity.Settings, "set a new Ollama proxy key")
-	}
-	if req.OllamaProxyBind != nil {
-		bind := strings.TrimSpace(*req.OllamaProxyBind)
-		// Only the two answers the form offers. A free-typed address that does
-		// not parse would silently fail to bind at next start, and the operator
-		// would find out from a missing endpoint rather than from this form.
-		if bind != "127.0.0.1" && bind != "0.0.0.0" {
-			return nil, jsonapi.BadRequest("ollama_proxy_bind must be 127.0.0.1 (this machine only) or 0.0.0.0 (all interfaces)")
-		}
-		a.db.Set(WebTable, "ollama_proxy_bind", bind)
-		// Logged at Warn when it widens: this is the one setting on the page
-		// that turns a local endpoint into a network-reachable one.
-		if bind == "0.0.0.0" {
-			Warn("[admin] user %q exposed the Ollama proxy on all interfaces: requests from other machines now need the proxy key", current)
-		} else {
-			adminChange(r, activity.Settings, "set ollama_proxy_bind=%s", bind)
-		}
 	}
 	if req.FetchCacheQuotaMB != nil && *req.FetchCacheQuotaMB >= 0 && *req.FetchCacheQuotaMB <= 10240 {
 		a.db.Set(WebTable, "fetch_cache_quota_mb", *req.FetchCacheQuotaMB)
@@ -707,13 +617,4 @@ func scriptPythonLine(c deps.PythonChoice) (string, string) {
 		return line + ": out of support. Install python3." + strconv.Itoa(deps.MinPreferredPython) + " or newer, or set [paths] python in gohort.ini", "bad"
 	}
 	return line, "ok"
-}
-
-// proxyKeyState says whether the Ollama proxy has a key, for the settings
-// form, without the key.
-func proxyKeyState() string {
-	if modelaccess.ProxyKey() != "" {
-		return "Set. Requests from other machines must carry it."
-	}
-	return "Not set: nothing from another machine gets in."
 }

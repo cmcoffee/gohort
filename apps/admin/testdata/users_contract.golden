@@ -88,18 +88,10 @@ root POST /api/feature-access?feature=desktop "{\"allowed_users\":[]}"
   204 
 root GET /api/feature-access ""
   200 [{"feature":"api_keys","label":"API keys","desc":"Make personal API keys. Someone without it keeps the keys they made, and they stop working until it is given back.","access":"Everyone (not set yet)"}... (940 bytes, sha1 c7b8341a32cad6611e41bb59f5023856ce126ace)
-alice GET /api/model-access-limits ""
-  403 forbidden
 root GET /api/model-access-limits ""
-  200 {"per_minute":30,"at_once":2}
-alice POST /api/model-access-limits "{\"per_minute\":5,\"at_once\":1}"
-  403 forbidden
-root POST /api/model-access-limits "{\"per_minute\":0,\"at_once\":1}"
-  400 each limit is at least 1
+  404 404 page not found
 root POST /api/model-access-limits "{\"per_minute\":5,\"at_once\":1}"
-  204 
-root GET /api/model-access-limits ""
-  200 {"per_minute":5,"at_once":1}
+  404 404 page not found
 root GET /api/users/nobody ""
   404 user not found
 root GET /api/users/ ""
@@ -193,7 +185,7 @@ root POST /api/users/carol/reset-password "{\"mode\":\"set\",\"password\":\"pw-7
 root POST /api/users/carol/reset-password "{\"mode\":\"set\",\"password\":"
   400 invalid JSON: unexpected EOF
 root POST /api/users/alice/revoke-sessions ""
-  200 {"revoked":19}
+  200 {"revoked":17}
 root POST /api/users/carol/data-action "{}"
   400 app and action required
 root POST /api/users/carol/data-action "{\"app\":\"nope\",\"action\":\"purge\"}"
@@ -222,7 +214,7 @@ root DELETE /api/users/carol ""
   404 user not found
 root GET /api/users ""
   200 [{"username":"alice","display_name":"","admin":false,"pending":false,"apps":[]},{"username":"erin","display_name":"","admin":false,"pending":false,"apps":[]},{"username":"pat","display_name":"","admin":false,"pending":false,"apps":[]},{"username":"root","display_name":"","admin":true,"pending":false,"apps":[]}]
-activity log, 15 entries:
+activity log, 14 entries:
   account root: added the account carol
   account root: approved the account pat
   account root: changed the account carol
@@ -237,4 +229,3 @@ activity log, 15 entries:
   account root: reset the password of carol
   account root: reset the password of carol
   account root: signed alice out everywhere
-  settings root: set Model access limits: 5 a minute, 1 at once, per person

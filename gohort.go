@@ -19,7 +19,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/cmcoffee/gohort/apps/ollama_proxy"
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/accountname"
 	"github.com/cmcoffee/gohort/core/netgate"
@@ -217,54 +216,6 @@ func main() {
 	// Wire up web search config loader.
 	LoadWebSearchConfigFunc = func() WebSearchConfig {
 		return dbcfg.search()
-	}
-
-	// Wire up Ollama proxy backend. Returns the base URL and model for the
-	// configured worker LLM when it is Ollama; empty strings otherwise.
-	OllamaBackendFunc = func() (string, string, int) {
-		cfg := dbcfg.llm()
-		if cfg.Provider != "ollama" {
-			return "", "", 0
-		}
-		ep := cfg.Endpoint
-		if ep == "" {
-			ep = "http://localhost:11434"
-		}
-		return ep, cfg.Model, cfg.ContextSize
-	}
-	LlamaCppBackendFunc = func() (string, string) {
-		cfg := dbcfg.llm()
-		// vLLM, MLX and LM Studio serve the same OpenAI-compatible API, so
-		// the proxy fronts them the same way.
-		if cfg.Provider != "llama.cpp" && cfg.Provider != "vllm" && cfg.Provider != "mlx" && cfg.Provider != "lmstudio" {
-			return "", ""
-		}
-		ep := cfg.Endpoint
-		if ep == "" {
-			ep = "http://localhost:8080/v1"
-			switch cfg.Provider {
-			case "vllm":
-				ep = "http://localhost:8000/v1"
-			case "lmstudio":
-				ep = "http://localhost:1234/v1"
-			}
-		}
-		return ep, cfg.Model
-	}
-	OllamaProxyEnabledFunc = func() bool {
-		var enabled bool
-		global.db.Get(WebTable, "ollama_proxy_enabled", &enabled)
-		return enabled
-	}
-	OllamaProxyPortFunc = func() int {
-		var port int
-		global.db.Get(WebTable, "ollama_proxy_port", &port)
-		return port
-	}
-	OllamaProxyBindFunc = func() string {
-		var bind string
-		global.db.Get(WebTable, "ollama_proxy_bind", &bind)
-		return bind
 	}
 
 	// Wire up LLM routing lookup. Reads per-stage setting from db.
@@ -592,7 +543,6 @@ func main() {
 			Warn("A request from %s, a proxy in trusted_proxies, named no client (no X-Forwarded-For or X-Real-IP): every client behind it reads as %s, for the login lockout and for admin_allowed_ips. Have the proxy add the client address (nginx: proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for).", proxy, proxy)
 		}
 
-		ollama_proxy.StartOllamaServer(OllamaProxyPortFunc())
 		wireSelfUpdate()
 		if why := noAccountsRefusal(global.db); why != "" {
 			Fatal(why)

@@ -65,13 +65,9 @@ func TestUsersRoutesContract(t *testing.T) {
 	do("root", "GET", "/api/feature-access", "")
 	do("root", "POST", "/api/feature-access?feature=desktop", `{"allowed_users":[]}`)
 	do("root", "GET", "/api/feature-access", "")
-	// Model access limits: never unlimited by a zero.
-	do("alice", "GET", "/api/model-access-limits", "")
+	// The Ollama proxy's limits went with it (0.9.1426).
 	do("root", "GET", "/api/model-access-limits", "")
-	do("alice", "POST", "/api/model-access-limits", `{"per_minute":5,"at_once":1}`)
-	do("root", "POST", "/api/model-access-limits", `{"per_minute":0,"at_once":1}`)
 	do("root", "POST", "/api/model-access-limits", `{"per_minute":5,"at_once":1}`)
-	do("root", "GET", "/api/model-access-limits", "")
 
 	do("root", "GET", "/api/users/nobody", "")
 	do("root", "GET", "/api/users/", "")

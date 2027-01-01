@@ -59,7 +59,7 @@ var adminLayout = []struct {
 	{"Integrations", []string{
 		"API Credentials", "User-Owned Credentials", "File Stores",
 		"MCP Servers", "Personal MCP Servers", "MCP Tools (Exposed to External Clients)",
-		"Bridges", "Personal Teams Bots", "Other Integrations", "Ollama Proxy", "Ollama Proxy Limits",
+		"Bridges", "Personal Teams Bots", "Other Integrations",
 		"Resource Sharing", "Peers", "Shared With", "Import and Export",
 	}},
 	{"Tools & Skills", []string{

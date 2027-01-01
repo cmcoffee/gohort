@@ -698,7 +698,7 @@ no step of their own.
    to what gohort ships with Revert on their row; more are added from their
    templates. They work as before with connections as the backend. Provided:
    the LLM servers Ollama, llama.cpp and vLLM (new dialects for gohort's own
-   clients: their thinking switches, queue, the Ollama Proxy, peer lending
+   clients: their thinking switches, queue, peer lending
    and the server probe read the connection's dialect and address), the
    hosted Anthropic, OpenAI, Gemini and AWS Bedrock, and the local
    embeddings (OpenAI-shaped and Ollama), transcription and speech servers.

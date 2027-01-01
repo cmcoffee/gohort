@@ -12,7 +12,6 @@ import (
 	"github.com/cmcoffee/gohort/core/activity"
 	"github.com/cmcoffee/gohort/core/displayname"
 	"github.com/cmcoffee/gohort/core/jsonapi"
-	"github.com/cmcoffee/gohort/core/modelaccess"
 	"github.com/cmcoffee/gohort/core/notices"
 	"github.com/cmcoffee/gohort/core/promotion"
 )
@@ -35,10 +34,6 @@ func (a *AdminApp) registerUsersRoutes(sub *http.ServeMux) {
 	// Who a feature can be granted to: Everyone, each person, each team.
 	sub.HandleFunc("/api/feature-candidates", jsonapi.Get(a.db, a.handleFeatureCandidates, a.gate()))
 	// The per-user limits on Model access (raw compute).
-	sub.HandleFunc("/api/model-access-limits", jsonapi.Methods{
-		"GET":  jsonapi.Get(a.db, a.handleModelAccessLimits, a.gate()),
-		"POST": jsonapi.Post(a.db, a.handleModelAccessLimitsSave, a.gate()),
-	}.Serve)
 
 	// API: feature access — the admin gate on outward-facing surfaces a user can
 	// expose through their own keys (the OpenAI /v1 endpoint is the first). Reads
@@ -180,21 +175,6 @@ func (a *AdminApp) handleFeatureCandidates(c *jsonapi.Call) (any, error) {
 			Desc: fmt.Sprintf("%d %s", n, map[bool]string{true: "member", false: "members"}[n == 1])})
 	}
 	return out, nil
-}
-
-// handleModelAccessLimits is the per-user limits on Model access.
-func (a *AdminApp) handleModelAccessLimits(c *jsonapi.Call) (any, error) {
-	return modelaccess.Load(), nil
-}
-
-// handleModelAccessLimitsSave sets them. Each is at least 1: raw compute is
-// never unlimited by leaving a field empty.
-func (a *AdminApp) handleModelAccessLimitsSave(c *jsonapi.Call, l modelaccess.Limits) (any, error) {
-	if err := modelaccess.Save(l); err != nil {
-		return nil, jsonapi.BadRequest(err.Error())
-	}
-	adminChange(c.R, activity.Settings, "set Model access limits: %d a minute, %d at once, per person", l.PerMinute, l.AtOnce)
-	return jsonapi.Empty(http.StatusNoContent), nil
 }
 
 // featureAccessSummary says who a policy admits, for the table; closed is

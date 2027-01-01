@@ -1,16 +1,14 @@
 package admin
 
 import (
-	"fmt"
 	"net/url"
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
-	"github.com/cmcoffee/gohort/core/modelaccess"
 	"github.com/cmcoffee/gohort/core/ui"
 )
 
-// llmSections is the llm part of the admin page: Worker LLM, Lead LLM, Model Privacy, LLM Routing, Ollama Proxy, Agent Loop Tuning, Local Model Scheduler.
+// llmSections is the llm part of the admin page: Worker LLM, Lead LLM, Model Privacy, LLM Routing, Agent Loop Tuning, Local Model Scheduler.
 func (a *AdminApp) llmSections() []ui.Section {
 	return []ui.Section{
 		{
@@ -179,53 +177,6 @@ func (a *AdminApp) llmSections() []ui.Section {
 			Subtitle: "Pick which tier handles each pipeline stage, and whether it reasons.",
 			Detail:   "\"lead\" uses the precision (remote) LLM; \"worker\" uses the local model; the \"(thinking)\" variant of either enables extended reasoning on that tier.\n\nTier and thinking are independent: a stage escalated to lead keeps thinking only if you pick \"lead (thinking)\". Budget caps thinking tokens for that stage, where 0 is the stage default.\n\nA private stage cannot route to lead unless Model Privacy is turned on above.",
 			Body:     routingTable("", appRoutingSources()),
-		},
-		{
-			Title:    "Ollama Proxy",
-			Subtitle: "Expose gohort as a fair-queued Ollama endpoint.",
-			Detail:   "Point Ollama clients at gohort's port instead of Ollama's and they share the local model scheduler.\n\nThis is a separate listener on its own port. It is not behind the dashboard login, the admin IP allowlist, or TLS, so what it is bound to is what decides who can reach it. Changing the port or interface requires a restart.",
-			Body: ui.FormPanel{
-				Source: "api/settings",
-				Method: settingsSaveMethod,
-				Fields: []ui.FormField{
-					{Field: "ollama_proxy_enabled", Label: "Enable Ollama Proxy", Type: "toggle"},
-					{Field: "ollama_proxy_port", Label: "Proxy port", Type: "number",
-						Min: 1024, Max: 65535,
-						Help:        "TCP port the proxy listens on. Default suggestion: 11435.",
-						ShowWhen:    "ollama_proxy_enabled",
-						Placeholder: "11435"},
-					{Field: "ollama_proxy_bind", Label: "Reachable from", Type: "select",
-						Options: []ui.SelectOption{
-							{Value: "127.0.0.1", Label: "This machine only (127.0.0.1)"},
-							{Value: "0.0.0.0", Label: "Any machine on the network (0.0.0.0)",
-								Confirm: "Expose the Ollama proxy on every network interface? It is not behind the dashboard login. Requests from other machines are refused unless they carry the proxy key below, but the port becomes reachable."},
-						},
-						Help:     "This machine only is the default, and needs no credential.",
-						Detail:   "That is the same trust gohort extends to anything else running on the box. Choosing the network means every request from another machine must carry the proxy key below, in X-API-Key or Authorization: Bearer. Check your Ollama client can send a header before switching, because most cannot.",
-						ShowWhen: "ollama_proxy_enabled"},
-					{Field: "ollama_proxy_key", Label: "Proxy key", Type: "password", Placeholder: "(leave blank to keep current)", SaveOnBlur: true,
-						Help:     "What a client on another machine sends to use the proxy. One key for everyone; set a new one to replace it.",
-						Detail:   "Stored encrypted and never shown again. Any long random string will do. A client sends it in X-API-Key or as Authorization: Bearer. With none set, nothing from another machine gets in. People's own API keys do not open the proxy, except an administrator's, for model management.",
-						ShowWhen: "ollama_proxy_enabled"},
-					{Field: "_proxy_key_state", Type: "readonly", Label: "Proxy key", ShowWhen: "ollama_proxy_enabled"},
-				},
-			},
-		},
-		{
-			Title:    "Ollama Proxy Limits",
-			Subtitle: "How much raw model use the proxy allows through its key.",
-			Detail:   "Raw compute has no agent in front of it, so no agent's spend limit applies: these are its limits. Everyone using the proxy key counts together, since the key names nobody; an administrator using their own key counts alone. Over a limit, the client is told which and to wait. A request from this machine with no key is not counted.",
-			Body: ui.FormPanel{
-				Source:  "api/model-access-limits",
-				PostURL: "api/model-access-limits",
-				Method:  "POST",
-				Fields: []ui.FormField{
-					{Field: "per_minute", Label: "Requests a minute", Type: "number", Min: 1, Max: 10000,
-						Help: fmt.Sprintf("Default %d.", modelaccess.DefaultPerMinute)},
-					{Field: "at_once", Label: "Requests at once", Type: "number", Min: 1, Max: 100,
-						Help: fmt.Sprintf("Default %d.", modelaccess.DefaultAtOnce)},
-				},
-			},
 		},
 		{
 			Title:    "Local Model Scheduler",

@@ -19,6 +19,11 @@ administrator sets for it (Administrator, Integrations, Ollama Proxy), with its
 limits beside it, and no person's own key opens it except an
 administrator's. The tables below are as they stood.
 
+Update (2026-12-31): the Ollama proxy is removed (0.9.1426). Nothing had
+called it since the logs began, it dropped tool definitions, and `/v1` is
+the keyed door for outside programs. No model is lent raw now. Its stored
+settings are left in place, unread.
+
 ## The doors today (verified in code)
 
 | Door | Reaches | Gate today | Gap |

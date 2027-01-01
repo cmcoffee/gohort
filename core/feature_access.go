@@ -135,8 +135,8 @@ const featureAccessTable = "feature_access"
 
 // Model access, the feature that once granted people raw use of the models
 // (the Model API's tiers, then the model proxy through a key of their own),
-// is gone: the model proxy takes one key an administrator sets for it
-// (apps/ollama_proxy), and nobody's own key is a door to raw compute.
+// is gone, and the Ollama-protocol proxy with it (0.9.1426): nobody's own
+// key is a door to raw compute.
 
 // FeatureEveryone is the list entry for every signed-in user.
 const FeatureEveryone = "*"
