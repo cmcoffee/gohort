@@ -59,6 +59,16 @@ func (t *write_file_tool) Handler() core.ToolHandler {
 		if real, err := filepath.EvalSymlinks(parent); err == nil {
 			abs = filepath.Join(real, filepath.Base(abs))
 		}
+		// The file itself may be a link, and opening it follows the link, so
+		// the check is on where it leads. One that leads nowhere yet is
+		// refused outright: O_CREATE would make its target, wherever that is.
+		if fi, err := os.Lstat(abs); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			real, err := filepath.EvalSymlinks(abs)
+			if err != nil {
+				return "", fmt.Errorf("filesystem_write_file refused: %s is a link to a file that does not exist", abs)
+			}
+			abs = real
+		}
 		if !core.PathWriteAllowedOrConsent(abs) {
 			return "", fmt.Errorf("filesystem_write_file refused: %s is not under an approved write folder (approved: %v)", abs, core.AllowedWriteRoots())
 		}
