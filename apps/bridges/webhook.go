@@ -80,6 +80,24 @@ type checkedChallenger interface {
 	checkedChallenge(w http.ResponseWriter, body []byte, spec RestMessagingSpec) bool
 }
 
+// maxChallenge bounds a handshake value echoed back, as the generic
+// provider's is: Slack's and Graph's are about a hundred characters.
+const maxChallenge = 1024
+
+// echoChallenge answers a provider's URL-verification handshake with the
+// value it sent. These arrive before any signature check, so the route echoed
+// whatever anyone posted, of any length; it now echoes no more than a
+// handshake needs, as plain text a browser will not read as a page.
+func echoChallenge(w http.ResponseWriter, v string) {
+	if len(v) > maxChallenge {
+		http.Error(w, "challenge too long", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write([]byte(v))
+}
+
 // handleWebhook is the public inbound route for every webhook connector.
 func (T *Bridges) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -199,8 +217,7 @@ func (slackProvider) challenge(w http.ResponseWriter, r *http.Request, body []by
 		Challenge string `json:"challenge"`
 	}
 	if json.Unmarshal(body, &p) == nil && p.Type == "url_verification" && p.Challenge != "" {
-		w.Header().Set("Content-Type", "text/plain")
-		_, _ = w.Write([]byte(p.Challenge))
+		echoChallenge(w, p.Challenge)
 		return true
 	}
 	return false
@@ -276,8 +293,7 @@ type graphProvider struct{}
 
 func (graphProvider) challenge(w http.ResponseWriter, r *http.Request, _ []byte) bool {
 	if vt := r.URL.Query().Get("validationToken"); vt != "" {
-		w.Header().Set("Content-Type", "text/plain")
-		_, _ = w.Write([]byte(vt))
+		echoChallenge(w, vt)
 		return true
 	}
 	return false

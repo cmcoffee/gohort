@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,5 +107,31 @@ func TestSlackExtractFiltering(t *testing.T) {
 	msgs, _ := (slackProvider{}).extract([]byte(cases[0].body), RestMessagingSpec{}, "")
 	if len(msgs) == 1 && (msgs[0].ChatID != "C1" || msgs[0].Handle != "U1" || msgs[0].Text != "hi" || msgs[0].MsgID != "1.1") {
 		t.Errorf("mismapped: %+v", msgs[0])
+	}
+}
+
+// A handshake answers before any signature check, so anyone can post one:
+// the echo is bounded, and plain text a browser will not sniff into a page.
+func TestAHandshakeEchoIsBounded(t *testing.T) {
+	graph := func(vt string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		if !(graphProvider{}).challenge(w, httptest.NewRequest(http.MethodPost, "/?validationToken="+vt, nil), nil) {
+			t.Fatal("validationToken not recognized")
+		}
+		return w
+	}
+	if w := graph("abc-123"); w.Code != 200 || w.Body.String() != "abc-123" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("a Graph handshake: %d %q %v", w.Code, w.Body.String(), w.Header())
+	}
+	if w := graph(strings.Repeat("a", maxChallenge)); w.Code != 200 {
+		t.Errorf("a handshake at the cap: %d", w.Code)
+	}
+	if w := graph(strings.Repeat("a", maxChallenge+1)); w.Code != 400 || strings.Contains(w.Body.String(), "aaaa") {
+		t.Errorf("an oversized Graph token: %d %q", w.Code, w.Body.String())
+	}
+	w := httptest.NewRecorder()
+	body := []byte(`{"type":"url_verification","challenge":"` + strings.Repeat("b", maxChallenge+1) + `"}`)
+	if !(slackProvider{}).challenge(w, httptest.NewRequest(http.MethodPost, "/", nil), body) || w.Code != 400 {
+		t.Errorf("an oversized Slack challenge: %d", w.Code)
 	}
 }
