@@ -41,6 +41,9 @@ func newSSOFixture(t *testing.T, newPeople string) *ssoFixture {
 	f.fake = oidctest.New(t, ssoTestClient, ssoTestTenant)
 	f.fake.ClientSecret = "s3cret"
 	ssoIssuer = func(oidc.Settings) string { return f.fake.Issuer }
+	prevLimit := ssoStartPerSource
+	ssoStartPerSource = NewRateLimiter(30, time.Minute)
+	t.Cleanup(func() { ssoStartPerSource = prevLimit })
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/login", LoginHandler(f.db))
@@ -496,5 +499,55 @@ func TestACallbackWithoutTheBrowserDoesNotUseUpTheSignIn(t *testing.T) {
 	}
 	if _, page := f.back(t, mine, callback); f.who(t, mine) == "" {
 		t.Fatalf("the person's own sign-in was used up by someone else's visit: %q", page)
+	}
+}
+
+// Starting a sign-in needs no account, so what it holds is bounded: one
+// address starts 30 a minute, and no more than ssoPendingMax wait at once.
+func TestStartedSignInsAreBounded(t *testing.T) {
+	f := newSSOFixture(t, "")
+	ssoPendingMu.Lock()
+	saved := ssoPendingBy
+	ssoPendingBy = map[string]ssoPending{}
+	ssoPendingMu.Unlock()
+	t.Cleanup(func() { ssoPendingMu.Lock(); ssoPendingBy = saved; ssoPendingMu.Unlock() })
+	get := func() (int, string) {
+		resp, err := f.browser().Get(f.srv.URL + ssoStartPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	for i := 0; i < 30; i++ {
+		if code, _ := get(); code != http.StatusSeeOther {
+			t.Fatalf("sign-in %d from one address: %d", i+1, code)
+		}
+	}
+	if code, body := get(); code == http.StatusSeeOther || !strings.Contains(body, "Too many sign-ins started from this address") {
+		t.Errorf("the 31st in a minute: %d", code)
+	}
+	ssoStartPerSource = NewRateLimiter(30, time.Minute)
+	ssoPendingMu.Lock()
+	for len(ssoPendingBy) < ssoPendingMax {
+		ssoPendingBy[generateToken()] = ssoPending{at: time.Now()}
+	}
+	ssoPendingMu.Unlock()
+	if code, body := get(); code == http.StatusSeeOther || !strings.Contains(body, "Too many sign-ins are waiting") {
+		t.Errorf("with %d waiting: %d", ssoPendingMax, code)
+	}
+	ssoPendingMu.Lock()
+	n := len(ssoPendingBy)
+	for k := range ssoPendingBy {
+		ssoPendingBy[k] = ssoPending{at: time.Now().Add(-ssoPendingLife - time.Minute)}
+		break
+	}
+	ssoPendingMu.Unlock()
+	if n != ssoPendingMax {
+		t.Errorf("%d waiting after a refusal, want %d", n, ssoPendingMax)
+	}
+	if code, _ := get(); code != http.StatusSeeOther {
+		t.Errorf("once one has expired: %d", code)
 	}
 }

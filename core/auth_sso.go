@@ -40,6 +40,11 @@ const (
 	ssoCookie = "gohort_sso"
 	// ssoPendingLife is how long a started sign-in waits for the provider.
 	ssoPendingLife = 10 * time.Minute
+	// ssoPendingMax bounds the sign-ins waiting at once, everyone's
+	// together, as the OAuth server's are (oauthsrv maxPending). Starting
+	// one needs no account, so without it each request added an entry for
+	// ten minutes, and each addition swept all of them.
+	ssoPendingMax = 1000
 )
 
 // ssoIssuer is the provider's issuer for the settings: the Entra tenant's.
@@ -58,6 +63,10 @@ type ssoPending struct {
 var (
 	ssoPendingMu sync.Mutex
 	ssoPendingBy = map[string]ssoPending{}
+	// ssoStartPerSource bounds sign-ins started from one address: loose
+	// enough for an office behind one address signing in at nine, tight
+	// enough that one script does not fill the map for everyone.
+	ssoStartPerSource = NewRateLimiter(30, time.Minute)
 )
 
 // ssoTake removes a pending sign-in, so a state is used once.
@@ -84,7 +93,9 @@ func ssoPeek(state string) (ssoPending, bool) {
 	return p, true
 }
 
-func ssoKeep(state string, p ssoPending) {
+// ssoKeep holds a started sign-in, or reports false when ssoPendingMax are
+// already waiting.
+func ssoKeep(state string, p ssoPending) bool {
 	ssoPendingMu.Lock()
 	defer ssoPendingMu.Unlock()
 	for k, old := range ssoPendingBy {
@@ -92,7 +103,11 @@ func ssoKeep(state string, p ssoPending) {
 			delete(ssoPendingBy, k)
 		}
 	}
+	if len(ssoPendingBy) >= ssoPendingMax {
+		return false
+	}
 	ssoPendingBy[state] = p
+	return true
 }
 
 func ssoHash(v string) string {
@@ -158,6 +173,10 @@ func ssoStartHandler(db Database) http.HandlerFunc {
 // ssoBegin starts a sign-in, or a link for the account named, and sends the
 // browser to the provider.
 func ssoBegin(w http.ResponseWriter, r *http.Request, db Database, link string) {
+	if !ssoStartPerSource.Allow(RequestSource(r)) {
+		serveLoginPage(w, "Too many sign-ins started from this address. Try again in a minute.")
+		return
+	}
 	_, p, err := ssoProvider(db)
 	if err != nil {
 		serveLoginPage(w, err.Error())
@@ -170,7 +189,11 @@ func ssoBegin(w http.ResponseWriter, r *http.Request, db Database, link string) 
 		return
 	}
 	browser := generateToken()
-	ssoKeep(req.State, ssoPending{nonce: req.Nonce, verifier: req.Verifier, browser: ssoHash(browser), link: link, at: time.Now()})
+	if !ssoKeep(req.State, ssoPending{nonce: req.Nonce, verifier: req.Verifier, browser: ssoHash(browser), link: link, at: time.Now()}) {
+		Warn("[auth] Microsoft sign-in refused: %d sign-ins are already waiting for the provider", ssoPendingMax)
+		serveLoginPage(w, "Too many sign-ins are waiting right now. Try again in a few minutes.")
+		return
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name: ssoCookie, Value: browser, Path: ssoStartPath, HttpOnly: true,
 		SameSite: http.SameSiteLaxMode, Secure: requestIsHTTPS(r), MaxAge: int(ssoPendingLife.Seconds()),
@@ -186,7 +209,8 @@ func ssoCallbackHandler(db Database) http.HandlerFunc {
 			return
 		}
 		q := r.URL.Query()
-		http.SetCookie(w, &http.Cookie{Name: ssoCookie, Value: "", Path: ssoStartPath, HttpOnly: true, MaxAge: -1})
+		http.SetCookie(w, &http.Cookie{Name: ssoCookie, Value: "", Path: ssoStartPath, HttpOnly: true,
+			SameSite: http.SameSiteLaxMode, Secure: requestIsHTTPS(r), MaxAge: -1})
 		// The state is used up only by the browser that started the sign-in,
 		// once it is known to be that one: taken first, a provider error or
 		// anybody who saw the callback URL without the browser's cookie used
