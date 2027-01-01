@@ -31,8 +31,12 @@ import (
 type RateLimiter struct {
 	mu      sync.Mutex
 	windows map[string]*rateWindow
-	limit   int
-	window  time.Duration
+	// wide counts each IPv6 /56 over the /64 keys inside it (wideSource), at
+	// wideFactor times the limit: a home line is handed a /56 or a /60, so a
+	// /64 each was still sixteen to 256 fresh identities for one sender.
+	wide   map[string]*rateWindow
+	limit  int
+	window time.Duration
 	// maxKeys caps the tracking map. Reached only under a distributed attempt,
 	// where the map itself would otherwise be the exhaustion vector the
 	// limiter exists to prevent.
@@ -58,6 +62,7 @@ func NewRateLimiter(limit int, window time.Duration) *RateLimiter {
 	}
 	return &RateLimiter{
 		windows: map[string]*rateWindow{},
+		wide:    map[string]*rateWindow{},
 		limit:   limit,
 		window:  window,
 		maxKeys: defaultRateLimiterKeys,
@@ -87,31 +92,71 @@ func (r *RateLimiter) Allow(key string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := time.Now()
-	w := r.windows[key]
-	if w == nil || now.Sub(w.start) >= r.window {
-		if w == nil && len(r.windows) >= r.maxKeys {
-			// Sweep expired entries while the lock is held. Bounded work, and
-			// it keeps the map proportional to ACTIVE keys rather than to
-			// every key ever seen.
-			for k, old := range r.windows {
-				if now.Sub(old.start) >= r.window {
-					delete(r.windows, k)
-				}
-			}
-			if len(r.windows) >= r.maxKeys {
-				// Still full: every tracked key is live. Refuse rather than
-				// grow, since growing is the exhaustion this cap prevents.
-				return false
-			}
+	var ww *rateWindow
+	if wk := wideSource(key); wk != "" {
+		// The wide counters are never pushed out: filling 4096 of them takes
+		// a /44, and pushing one out would hand its senders a fresh count.
+		ww = r.slot(r.wide, wk, now, false)
+		if ww == nil || ww.n >= r.limit*wideFactor {
+			return false
 		}
-		w = &rateWindow{start: now}
-		r.windows[key] = w
 	}
+	w := r.slot(r.windows, key, now, true)
 	if w.n >= r.limit {
 		return false
 	}
 	w.n++
+	if ww != nil {
+		ww.n++
+	}
 	return true
+}
+
+// wideFactor is how many times a key's limit its IPv6 /56 is allowed.
+const wideFactor = 4
+
+// wideSource is the IPv6 /56 over a /64 key as RequestSource writes it, or
+// "" for any other key.
+func wideSource(key string) string {
+	if !strings.HasSuffix(key, "/64") {
+		return ""
+	}
+	_, n, err := net.ParseCIDR(key)
+	if err != nil || n.IP.To4() != nil {
+		return ""
+	}
+	return n.IP.Mask(net.CIDRMask(56, 128)).String() + "/56"
+}
+
+// slot is key's current window in m, started fresh when it has none or its
+// window has passed. A full map is swept of passed windows first; still full,
+// the oldest window is pushed out when push is set, and otherwise nil comes
+// back. Pushing out rather than refusing: refusing every new key once the map
+// was full let one sender with enough addresses shut everybody else out.
+func (r *RateLimiter) slot(m map[string]*rateWindow, key string, now time.Time, push bool) *rateWindow {
+	w := m[key]
+	if w != nil && now.Sub(w.start) < r.window {
+		return w
+	}
+	if w == nil && len(m) >= r.maxKeys {
+		oldest, at := "", now
+		for k, old := range m {
+			if now.Sub(old.start) >= r.window {
+				delete(m, k)
+			} else if !old.start.After(at) {
+				oldest, at = k, old.start
+			}
+		}
+		if len(m) >= r.maxKeys {
+			if !push {
+				return nil
+			}
+			delete(m, oldest)
+		}
+	}
+	w = &rateWindow{start: now}
+	m[key] = w
+	return w
 }
 
 // Spent reports whether key has used its allowance for the current window,
@@ -123,8 +168,13 @@ func (r *RateLimiter) Spent(key string) bool {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	w := r.windows[key]
-	return w != nil && time.Since(w.start) < r.window && w.n >= r.limit
+	spent := func(w *rateWindow, limit int) bool {
+		return w != nil && time.Since(w.start) < r.window && w.n >= limit
+	}
+	if wk := wideSource(key); wk != "" && spent(r.wide[wk], r.limit*wideFactor) {
+		return true
+	}
+	return spent(r.windows[key], r.limit)
 }
 
 // RequestSource identifies a caller for rate limiting: the client address as

@@ -172,7 +172,7 @@ type desktopInstallMsg struct {
 // desktopClient is one live connection from a gohort-desktop.
 type desktopClient struct {
 	user string
-	// source is the client address it connected from (RequestSource), so a
+	// source is the client address it connected from (requestAddr), so a
 	// second connection can be told apart from the same machine reconnecting.
 	source string
 	conn   *websocket.Conn

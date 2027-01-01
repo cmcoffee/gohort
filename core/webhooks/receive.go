@@ -61,7 +61,13 @@ func Handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "post to a webhook", http.StatusMethodNotAllowed)
 		return
 	}
+	// The address itself, not its /64 (RequestSource): refused before the
+	// signature is checked, a sender sharing a cloud host's /64 with a
+	// stranger would otherwise pay for the stranger's failures.
 	source := RequestSource(r)
+	if ip := ClientIP(r); ip != nil {
+		source = ip.String()
+	}
 	if failures.Spent(source) {
 		TooManyRequests(w, time.Minute, "too many refused posts from this address")
 		return

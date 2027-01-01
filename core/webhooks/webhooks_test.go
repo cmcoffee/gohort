@@ -633,3 +633,31 @@ func TestOnlyApprovedRelaysAreOffered(t *testing.T) {
 		t.Errorf("relays offered: %+v", got)
 	}
 }
+
+// Refusals are counted by the address itself, not its /64: they turn a sender
+// away before its signature is checked, and a sender sharing a cloud host's
+// /64 with a stranger must not pay for the stranger's failures.
+func TestANeighboursRefusalsAreNotCountedAgainstAnother(t *testing.T) {
+	world(t)
+	watch("alice", "w")
+	h, _ := Create(Webhook{Label: "W", Owner: "alice", Verify: VerifyToken, Header: "X-Token", Feeds: "watch:w"}, "t")
+	from := func(addr, name string, token string) int {
+		r := httptest.NewRequest(http.MethodPost, Prefix+name, strings.NewReader("x"))
+		r.RemoteAddr = addr
+		if token != "" {
+			r.Header.Set("X-Token", token)
+		}
+		w := httptest.NewRecorder()
+		Handle(w, r)
+		return w.Code
+	}
+	for i := 0; i < failMax; i++ {
+		from("[2001:db8:5:6::bad]:1", "nope", "")
+	}
+	if from("[2001:db8:5:6::bad]:1", h.Name, "t") != http.StatusTooManyRequests {
+		t.Fatal("the address that spent its refusals is still answered")
+	}
+	if code := from("[2001:db8:5:6::900d]:1", h.Name, "t"); code == http.StatusTooManyRequests {
+		t.Error("a neighbour in the same /64 was refused for another's failures")
+	}
+}

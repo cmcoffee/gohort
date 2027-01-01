@@ -227,7 +227,6 @@ type lockoutEntry struct {
 	Attempts int
 	LastFail time.Time
 	Locked   time.Time // when the lockout started; zero if not locked
-	Refused  bool      // a refusal during this lockout is in the activity log
 }
 
 var (
@@ -268,6 +267,20 @@ func loginSource(ip net.IP) string {
 		return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
 	}
 	return ip.String()
+}
+
+// lockoutListing is the activity log's line for a lockout beginning on key.
+// The account named on the row is the one the locking attempt typed; for an
+// address's lockout that is only the last of the accounts it tried.
+func lockoutListing(key string) string {
+	mins := int(lockoutDuration().Minutes())
+	switch {
+	case strings.HasPrefix(key, "src:"):
+		return fmt.Sprintf("locked out: this address, after failed attempts across accounts; refused for %d minutes, further attempts not listed", mins)
+	case strings.HasPrefix(key, "acct:"):
+		return fmt.Sprintf("locked out: this account, after failed attempts from several addresses; refused for %d minutes except from a browser it has signed in from, further attempts not listed", mins)
+	}
+	return fmt.Sprintf("locked out: this account from this address, after repeated failed attempts; refused for %d minutes, further attempts not listed", mins)
 }
 
 // loginLockKeys are the counters a failed login charges:
@@ -397,8 +410,9 @@ func rememberSignIn(w http.ResponseWriter, r *http.Request, username, src string
 }
 
 // recordFailedLogin increments the failure count for a key and locks it out
-// if the threshold is reached. Returns true if the key is now locked.
-func recordFailedLogin(ip string) bool {
+// if the threshold is reached. It reports whether the key is now locked, and
+// whether this failure is the one that locked it.
+func recordFailedLogin(ip string) (locked, newly bool) {
 	lockoutMu.Lock()
 	defer lockoutMu.Unlock()
 
@@ -419,7 +433,7 @@ func recordFailedLogin(ip string) bool {
 	// If currently locked, check if the lockout has expired.
 	if !entry.Locked.IsZero() {
 		if time.Since(entry.Locked) < lockoutDuration() {
-			return true
+			return true, false
 		}
 		// Lockout expired, reset.
 		entry.Attempts = 0
@@ -431,10 +445,9 @@ func recordFailedLogin(ip string) bool {
 
 	if entry.Attempts >= attemptsFor(ip) {
 		entry.Locked = time.Now()
-		entry.Refused = false
-		return true
+		return true, true
 	}
-	return false
+	return false, false
 }
 
 // isLockedOut reports whether an IP is currently locked out.
@@ -455,21 +468,6 @@ func isLockedOut(ip string) bool {
 		entry.Locked = time.Time{}
 		return false
 	}
-	return true
-}
-
-// firstRefusal reports whether this is the first sign-in refused by key's
-// current lockout, marking it told. The activity log takes one row per
-// lockout: a row per refused attempt let anyone locked out keep writing to
-// it as fast as they could post, with nothing capping the count.
-func firstRefusal(key string) bool {
-	lockoutMu.Lock()
-	defer lockoutMu.Unlock()
-	entry, ok := lockouts[key]
-	if !ok || entry.Locked.IsZero() || entry.Refused {
-		return false
-	}
-	entry.Refused = true
 	return true
 }
 
@@ -2262,10 +2260,10 @@ func LoginHandler(db Database) http.HandlerFunc {
 			// Check lockout before attempting auth.
 			for _, k := range keys {
 				if isLockedOut(k) && !(known && wideLockKey(k)) {
+					// Not listed: the lockout was, when it began. A row per refused
+					// attempt let anyone locked out write to the activity log
+					// as fast as they could post.
 					Log("[auth] locked out (%s) attempted login as %q from %s", k, username, ip)
-					if firstRefusal(k) {
-						RecordActivity(r, activity.SignInFailed, username, "refused: locked out after repeated failed attempts (further attempts during this lockout are not listed)")
-					}
 					serveLoginPage(w, fmt.Sprintf("Too many failed attempts. Try again in %d minutes.", int(lockoutDuration().Minutes())))
 					return
 				}
@@ -2276,11 +2274,22 @@ func LoginHandler(db Database) http.HandlerFunc {
 				RecordActivity(r, activity.SignInFailed, username, "wrong username or password")
 				locked := false
 				for _, k := range keys {
-					if recordFailedLogin(k) {
+					held, newly := recordFailedLogin(k)
+					if !held {
+						continue
+					}
+					if newly {
 						Log("[auth] %s locked out after %d failed attempts", k, attemptsFor(k))
-						if !(known && wideLockKey(k)) {
-							locked = true
-						}
+					}
+					if known && wideLockKey(k) {
+						continue
+					}
+					locked = true
+					// One row, when the lockout begins: listed at the first
+					// refusal instead, a guesser who stopped at the limit
+					// left none.
+					if newly {
+						RecordActivity(r, activity.SignInFailed, username, lockoutListing(k))
 					}
 				}
 				if locked {

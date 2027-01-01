@@ -59,6 +59,23 @@ func TestUnknownTokenIsThrottledPerSource(t *testing.T) {
 	}
 }
 
+// The throttle refuses before the token is checked, so it counts the address
+// itself: a sender sharing a cloud host's /64 with a stranger must not be
+// refused for the stranger's guesses.
+func TestANeighboursGuessesAreNotCountedAgainstAnother(t *testing.T) {
+	wakeFixture(t)
+	operatorEventFailures = NewRateLimiter(3, time.Minute)
+	T := &OrchestrateApp{}
+	for i := 0; i < 5; i++ {
+		T.handleOperatorEvent(httptest.NewRecorder(), postEvent("guess", `{"summary":"x"}`, "[2001:db8:5:6::bad]:5555"))
+	}
+	w := httptest.NewRecorder()
+	T.handleOperatorEvent(w, postEvent("guess", `{"summary":"x"}`, "[2001:db8:5:6::900d]:5555"))
+	if w.Code == http.StatusTooManyRequests {
+		t.Error("a neighbour in the same /64 was refused for another's guesses")
+	}
+}
+
 func TestKnownMonitorHasAFiringCeiling(t *testing.T) {
 	// Keyed on the MONITOR, not the caller: the token authorizes the work, so
 	// it carries the budget, and driving it from many addresses must not

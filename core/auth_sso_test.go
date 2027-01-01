@@ -281,6 +281,26 @@ func TestASignInIsRefusedWhenItIsNotThisBrowsersOrThisDirectorys(t *testing.T) {
 	// The callback takes a request from anyone, needing no state; one that
 	// answers no sign-in started here is not listed, or anybody could fill
 	// the activity log at their own pace.
+	// Anyone can start a sign-in and read its state from where they are sent,
+	// so an error for a real state from a browser that did not start it is
+	// not listed either, however many times it comes; and a finish from
+	// another browser is listed once per sign-in.
+	t.Run("a real state from another browser", func(t *testing.T) {
+		state := mustQuery(t, f.start(t, f.browser()), "state")
+		for i := 0; i < 3; i++ {
+			f.back(t, f.browser(), f.srv.URL+ssoCallbackPath+"?"+url.Values{"state": {state}, "error": {"stranger_error"}}.Encode())
+		}
+		if strings.Contains(f.activity(activity.SignInFailed), "stranger_error") {
+			t.Errorf("an error from a browser that did not start the sign-in was listed: %s", f.activity(activity.SignInFailed))
+		}
+		before := strings.Count(f.activity(activity.SignInFailed), "did not start it")
+		for i := 0; i < 3; i++ {
+			f.back(t, f.browser(), f.srv.URL+ssoCallbackPath+"?"+url.Values{"state": {state}, "code": {"x"}}.Encode())
+		}
+		if n := strings.Count(f.activity(activity.SignInFailed), "did not start it") - before; n != 1 {
+			t.Errorf("a finish from another browser was listed %d times, want once", n)
+		}
+	})
 	t.Run("an error for no sign-in started here", func(t *testing.T) {
 		for i := 0; i < 3; i++ {
 			f.back(t, f.browser(), f.srv.URL+ssoCallbackPath+"?"+url.Values{"state": {"made-up"}, "error": {"made_up_error"}}.Encode())
@@ -548,20 +568,27 @@ func TestStartedSignInsAreBounded(t *testing.T) {
 		ssoPendingBy[generateToken()] = ssoPending{at: time.Now()}
 	}
 	ssoPendingMu.Unlock()
-	if code, body := get(); code == http.StatusSeeOther || !strings.Contains(body, "Too many sign-ins are waiting") {
-		t.Errorf("with %d waiting: %d", ssoPendingMax, code)
+	// Full, the oldest waiting is let go for the new one: refusing every new
+	// sign-in let a sender with enough addresses keep everyone else out.
+	ssoPendingMu.Lock()
+	ssoPendingBy["the-oldest"] = ssoPending{at: time.Now().Add(-time.Minute)}
+	delete(ssoPendingBy, func() string {
+		for k := range ssoPendingBy {
+			if k != "the-oldest" {
+				return k
+			}
+		}
+		return ""
+	}())
+	ssoPendingMu.Unlock()
+	if code, _ := get(); code != http.StatusSeeOther {
+		t.Errorf("with %d waiting, a new sign-in was refused: %d", ssoPendingMax, code)
 	}
 	ssoPendingMu.Lock()
 	n := len(ssoPendingBy)
-	for k := range ssoPendingBy {
-		ssoPendingBy[k] = ssoPending{at: time.Now().Add(-ssoPendingLife - time.Minute)}
-		break
-	}
+	_, kept := ssoPendingBy["the-oldest"]
 	ssoPendingMu.Unlock()
-	if n != ssoPendingMax {
-		t.Errorf("%d waiting after a refusal, want %d", n, ssoPendingMax)
-	}
-	if code, _ := get(); code != http.StatusSeeOther {
-		t.Errorf("once one has expired: %d", code)
+	if n != ssoPendingMax || kept {
+		t.Errorf("%d waiting (want %d), oldest kept: %v", n, ssoPendingMax, kept)
 	}
 }

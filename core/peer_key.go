@@ -668,9 +668,11 @@ type peerFailWindow struct {
 }
 
 // peerRequestSource identifies the caller for throttling: the client address
-// RequestSource reads, which believes forwarding headers only from a trusted
-// proxy.
-func peerRequestSource(r *http.Request) string { return RequestSource(r) }
+// as RequestSource reads it (forwarding headers only from a trusted proxy),
+// but the address itself, not its /64. This throttle refuses BEFORE a key is
+// checked, and servers on a cloud host can share one /64 with strangers: by
+// block, a neighbour's bad keys refused a peer holding a good one.
+func peerRequestSource(r *http.Request) string { return requestAddr(r) }
 
 // peerSourceThrottled reports whether this source has spent its failure
 // allowance. Cheap: one map lookup, no database read — which is the point.

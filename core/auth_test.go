@@ -1459,40 +1459,42 @@ func TestCookiesAreClearedAsTheyWereSet(t *testing.T) {
 	check("taking it", w, loginNextCookie)
 }
 
-// A sign-in refused by a lockout is listed once per lockout: a row per
-// refused attempt let anyone locked out write to the activity log as fast as
-// they could post. A new lockout is listed again.
-func TestALockoutIsListedOncePerLockout(t *testing.T) {
+// A lockout is listed once, when it begins: the failure that locks a key
+// says so, later ones do not, and a new lockout after the old one passes is
+// told again.
+func TestALockoutIsToldWhenItBegins(t *testing.T) {
 	key := "src:198.51.100.77"
 	t.Cleanup(func() { clearLockout(key) })
 	clearLockout(key)
-	if firstRefusal(key) {
-		t.Fatal("a key never locked out counted a refusal")
+	lockNow := func() int {
+		n := 0
+		for {
+			n++
+			held, newly := recordFailedLogin(key)
+			if held {
+				if !newly {
+					t.Fatal("the failure that locked the key did not say so")
+				}
+				return n
+			}
+		}
 	}
-	for !recordFailedLogin(key) {
+	if n := lockNow(); n != attemptsFor(key) {
+		t.Errorf("locked after %d failures, want %d", n, attemptsFor(key))
 	}
-	if !firstRefusal(key) {
-		t.Fatal("the first refusal of a lockout is not listed")
-	}
-	if firstRefusal(key) || firstRefusal(key) {
-		t.Error("later refusals in the same lockout are listed")
+	if held, newly := recordFailedLogin(key); !held || newly {
+		t.Errorf("a failure during the lockout: held=%v newly=%v", held, newly)
 	}
 	lockoutMu.Lock()
 	lockouts[key].Locked = time.Now().Add(-lockoutDuration() - time.Second)
 	lockoutMu.Unlock()
-	if isLockedOut(key) {
-		t.Fatal("an expired lockout still holds")
-	}
-	for !recordFailedLogin(key) {
-	}
-	if !firstRefusal(key) {
-		t.Error("a new lockout's first refusal is not listed")
-	}
+	lockNow()
 }
 
-// The same through the login page: however many times a locked-out source
-// keeps posting, the activity log lists the lockout's refusal once.
-func TestALockedOutSourceWritesOneRefusalRow(t *testing.T) {
+// Through the login page: a guesser who stops exactly at the limit leaves
+// the lockout's row (listed at the first refusal, it left none), and however
+// many more times they post, there is still just the one.
+func TestALockoutLeavesOneRow(t *testing.T) {
 	db := loginFixture(t)
 	login := LoginHandler(db)
 	ip := net.ParseIP("198.51.100.88")
@@ -1501,18 +1503,30 @@ func TestALockedOutSourceWritesOneRefusalRow(t *testing.T) {
 			clearLockout(k)
 		}
 	})
-	for i := 0; i < maxAttempts()+6; i++ {
+	post := func() {
 		r := loginPost("198.51.100.88:1", "", "")
 		r.Body = io.NopCloser(strings.NewReader(url.Values{"username": {"user-a"}, "password": {"wrong"}}.Encode()))
 		login(httptest.NewRecorder(), r)
 	}
-	n := 0
-	for _, e := range activity.List(db, activity.Filter{Kind: activity.SignInFailed}) {
-		if strings.Contains(e.Detail, "locked out") {
-			n++
+	rows := func() int {
+		n := 0
+		for _, e := range activity.List(db, activity.Filter{Kind: activity.SignInFailed}) {
+			if strings.Contains(e.Detail, "locked out") {
+				n++
+			}
 		}
+		return n
 	}
-	if n != 1 {
-		t.Errorf("%d refusal rows for one lockout, want 1", n)
+	for i := 0; i < maxAttempts(); i++ {
+		post()
+	}
+	if n := rows(); n != 1 {
+		t.Fatalf("%d lockout rows after exactly the limit, want 1", n)
+	}
+	for i := 0; i < 6; i++ {
+		post()
+	}
+	if n := rows(); n != 1 {
+		t.Errorf("%d lockout rows after more attempts, want 1", n)
 	}
 }

@@ -65,7 +65,7 @@ func TestLimiterAllowsAnUnidentifiableCaller(t *testing.T) {
 
 func TestLimiterMapIsBounded(t *testing.T) {
 	// The map must not grow with attacker-supplied keys. Every distinct source
-	// gets one entry; past the cap, new keys are refused rather than stored.
+	// gets one entry; past the cap, the oldest is pushed out for a new one.
 	rl := NewRateLimiter(5, time.Minute)
 	rl.maxKeys = 8
 	allowed := 0
@@ -157,5 +157,55 @@ func TestAnIPv6CallerIsCountedByItsBlock(t *testing.T) {
 	}
 	if n != 2 {
 		t.Errorf("one /64 got %d requests past a limit of 2", n)
+	}
+}
+
+// Over the /64s, each IPv6 /56 has its own count, at wideFactor times the
+// limit: a home line is handed a /56 or a /60, a /64 each was up to 256 fresh
+// identities. Spent sees the wide count too.
+func TestAnIPv6BlockIsCountedByItsSlash56Too(t *testing.T) {
+	lim := NewRateLimiter(2, time.Minute)
+	allowed := 0
+	for i := 0; i < 256; i++ {
+		if lim.Allow(fmt.Sprintf("2001:db8:7:%x::/64", i)) {
+			allowed++
+		}
+	}
+	if allowed != 2*wideFactor {
+		t.Errorf("one /56 got %d past a limit of %d per /64, want %d", allowed, 2, 2*wideFactor)
+	}
+	if !lim.Spent("2001:db8:7:ff::/64") {
+		t.Error("a fresh /64 in a spent /56 reads as unspent")
+	}
+	if !lim.Allow("2001:db8:8::/64") {
+		t.Error("the next /56 over was refused")
+	}
+	for _, k := range []string{"198.51.100.7", "alice", "2001:db8::/48"} {
+		if wideSource(k) != "" {
+			t.Errorf("%q is counted as an IPv6 /64", k)
+		}
+	}
+}
+
+// A full map pushes out its oldest key for a new one: refusing every new key
+// let one sender with enough addresses shut out everybody else.
+func TestAFullLimiterTakesNewCallers(t *testing.T) {
+	lim := NewRateLimiter(1, time.Minute)
+	lim.maxKeys = 4
+	for i := 0; i < 4; i++ {
+		lim.Allow(fmt.Sprintf("flood-%d", i))
+	}
+	lim.mu.Lock()
+	lim.windows["flood-0"].start = time.Now().Add(-time.Second)
+	lim.mu.Unlock()
+	if !lim.Allow("newcomer") {
+		t.Fatal("a new caller was refused because the map was full")
+	}
+	lim.mu.Lock()
+	_, kept := lim.windows["flood-0"]
+	n := len(lim.windows)
+	lim.mu.Unlock()
+	if kept || n != 4 {
+		t.Errorf("the oldest was kept (%v) or the map grew (%d)", kept, n)
 	}
 }

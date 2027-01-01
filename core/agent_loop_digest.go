@@ -277,7 +277,7 @@ func noToolDiagLine(round int, asked, reply string, masked bool) string {
 }
 
 func truncForLog(s string, n int) string {
-	return textutil.Clip(strings.ReplaceAll(s, "\n", " "), n)
+	return textutil.Clip(strings.NewReplacer("\r", " ", "\n", " ").Replace(s), n)
 }
 
 // logPromptFloor breaks the first round's prompt into its parts.

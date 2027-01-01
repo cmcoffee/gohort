@@ -688,7 +688,14 @@ func (T *OrchestrateApp) handleOperatorEvent(w http.ResponseWriter, r *http.Requ
 	// A source that has spent its failures is refused BEFORE the lookup, which
 	// scans and decodes every monitor of every user: refusing after it still
 	// bought the scan each time.
-	if operatorEventFailures.Spent(RequestSource(r)) {
+	// By the address itself, not its /64 (RequestSource): this refuses
+	// before the token is checked, and a sender sharing a cloud host's /64
+	// must not pay for a stranger's failures.
+	source := RequestSource(r)
+	if ip := ClientIP(r); ip != nil {
+		source = ip.String()
+	}
+	if operatorEventFailures.Spent(source) {
 		TooManyRequests(w, time.Minute, "too many failed attempts from this address")
 		return
 	}
@@ -697,7 +704,7 @@ func (T *OrchestrateApp) handleOperatorEvent(w http.ResponseWriter, r *http.Requ
 		// Throttled on failure as well as success. A token that resolves to
 		// nothing still cost a scan of every monitor, and an unauthenticated
 		// caller must not be able to buy that repeatedly.
-		if !operatorEventFailures.Allow(RequestSource(r)) {
+		if !operatorEventFailures.Allow(source) {
 			TooManyRequests(w, time.Minute, "too many failed attempts from this address")
 			return
 		}

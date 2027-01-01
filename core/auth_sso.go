@@ -58,6 +58,10 @@ type ssoPending struct {
 	browser  string // the hash of the browser's ssoCookie value
 	link     string // the account linking its identity; "" for a sign-in
 	at       time.Time
+	// listed: a finish from another browser is in the activity log. Once per
+	// sign-in: the state is in the address anyone who starts one is sent to,
+	// so a row per request was the log growing at that person's pace.
+	listed bool
 }
 
 var (
@@ -93,21 +97,46 @@ func ssoPeek(state string) (ssoPending, bool) {
 	return p, true
 }
 
-// ssoKeep holds a started sign-in, or reports false when ssoPendingMax are
-// already waiting.
-func ssoKeep(state string, p ssoPending) bool {
+// ssoKeep holds a started sign-in. With ssoPendingMax already waiting, the
+// oldest is let go: refusing every new one let a sender with enough addresses
+// keep everybody else from signing in, where letting the oldest go costs a
+// person only if their sign-in outlasts a thousand newer ones.
+func ssoKeep(state string, p ssoPending) {
 	ssoPendingMu.Lock()
 	defer ssoPendingMu.Unlock()
+	oldest, at := "", time.Now()
 	for k, old := range ssoPendingBy {
 		if time.Since(old.at) > ssoPendingLife {
 			delete(ssoPendingBy, k)
+		} else if !old.at.After(at) {
+			oldest, at = k, old.at
 		}
 	}
 	if len(ssoPendingBy) >= ssoPendingMax {
-		return false
+		delete(ssoPendingBy, oldest)
 	}
 	ssoPendingBy[state] = p
+}
+
+// ssoFirstListing reports whether a finish from another browser for state
+// has yet to be listed, marking it listed.
+func ssoFirstListing(state string) bool {
+	ssoPendingMu.Lock()
+	defer ssoPendingMu.Unlock()
+	p, ok := ssoPendingBy[state]
+	if !ok || p.listed {
+		return false
+	}
+	p.listed = true
+	ssoPendingBy[state] = p
 	return true
+}
+
+// ssoFromItsBrowser reports whether the request carries the cookie of the
+// browser that started pending.
+func ssoFromItsBrowser(r *http.Request, pending ssoPending) bool {
+	cookie, err := r.Cookie(ssoCookie)
+	return err == nil && subtle.ConstantTimeCompare([]byte(ssoHash(cookie.Value)), []byte(pending.browser)) == 1
 }
 
 func ssoHash(v string) string {
@@ -189,11 +218,7 @@ func ssoBegin(w http.ResponseWriter, r *http.Request, db Database, link string) 
 		return
 	}
 	browser := generateToken()
-	if !ssoKeep(req.State, ssoPending{nonce: req.Nonce, verifier: req.Verifier, browser: ssoHash(browser), link: link, at: time.Now()}) {
-		Warn("[auth] Microsoft sign-in refused: %d sign-ins are already waiting for the provider", ssoPendingMax)
-		serveLoginPage(w, "Too many sign-ins are waiting right now. Try again in a few minutes.")
-		return
-	}
+	ssoKeep(req.State, ssoPending{nonce: req.Nonce, verifier: req.Verifier, browser: ssoHash(browser), link: link, at: time.Now()})
 	http.SetCookie(w, &http.Cookie{
 		Name: ssoCookie, Value: browser, Path: ssoStartPath, HttpOnly: true,
 		SameSite: http.SameSiteLaxMode, Secure: requestIsHTTPS(r), MaxAge: int(ssoPendingLife.Seconds()),
@@ -220,11 +245,15 @@ func ssoCallbackHandler(db Database) http.HandlerFunc {
 			desc := strings.TrimSpace(strings.SplitN(q.Get("error_description"), "\n", 2)[0])
 			e = truncForLog(e, 80)
 			Log("[auth] Microsoft sign-in came back with %s: %s", e, truncForLog(desc, 200))
-			// Listed only for a sign-in started here: this address takes a
-			// request from anyone, with no state needed, and a row for each
-			// was the activity log growing at a stranger's pace.
-			if _, started := ssoPeek(state); started {
-				RecordActivity(r, activity.SignInFailed, "", "Microsoft sign-in refused at Microsoft: "+e)
+			// Listed only from the browser that started the sign-in, which
+			// the error then ends: this address takes a request from anyone,
+			// and the state is in the address anyone starting a sign-in is
+			// sent to, so listing whatever arrived let one start write a row
+			// per request for as long as it waited.
+			if pending, ok := ssoPeek(state); ok && ssoFromItsBrowser(r, pending) {
+				if _, ok := ssoTake(state); ok {
+					RecordActivity(r, activity.SignInFailed, "", "Microsoft sign-in refused at Microsoft: "+e)
+				}
 			}
 			serveLoginPage(w, "Microsoft did not sign you in: "+firstNonEmpty(desc, e))
 			return
@@ -234,10 +263,11 @@ func ssoCallbackHandler(db Database) http.HandlerFunc {
 			serveLoginPage(w, "That sign-in has expired or was already used. Start it again.")
 			return
 		}
-		cookie, err := r.Cookie(ssoCookie)
-		if err != nil || subtle.ConstantTimeCompare([]byte(ssoHash(cookie.Value)), []byte(pending.browser)) != 1 {
+		if !ssoFromItsBrowser(r, pending) {
 			Log("[auth] refused a Microsoft sign-in finished in a browser that did not start it, from %s", ClientIP(r))
-			RecordActivity(r, activity.SignInFailed, "", "Microsoft sign-in refused: finished in a browser that did not start it")
+			if ssoFirstListing(state) {
+				RecordActivity(r, activity.SignInFailed, "", "Microsoft sign-in refused: finished in a browser that did not start it (listed once per sign-in)")
+			}
 			serveLoginPage(w, "That sign-in was started in another browser. Start it again here.")
 			return
 		}

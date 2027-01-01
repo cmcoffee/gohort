@@ -659,3 +659,25 @@ func TestTheFailureMapStaysWithinItsCap(t *testing.T) {
 		t.Errorf("a source already tracked stopped counting: %+v", known)
 	}
 }
+
+// The failure throttle refuses before a key is looked at, so it counts the
+// address itself, not its /64: servers on a cloud host can share one /64 with
+// strangers, and a neighbour's bad keys must not refuse a peer with a good one.
+func TestANeighbourInTheSameSlash64IsNotThrottledForAnother(t *testing.T) {
+	peerAuthFailMu.Lock()
+	saved := peerAuthFails
+	peerAuthFails = map[string]*peerFailWindow{}
+	peerAuthFailMu.Unlock()
+	t.Cleanup(func() { peerAuthFailMu.Lock(); peerAuthFails = saved; peerAuthFailMu.Unlock() })
+
+	bad := throttleReq("[2001:db8:5:6::bad]:5555", "not-a-real-key")
+	for i := 0; i < peerAuthFailMax; i++ {
+		peerNoteAuthFailure(bad)
+	}
+	if !peerSourceThrottled(bad) {
+		t.Fatal("the failing address is not throttled")
+	}
+	if peerSourceThrottled(throttleReq("[2001:db8:5:6::900d]:5555", "good")) {
+		t.Error("a neighbour in the same /64 was throttled for another's failures")
+	}
+}
