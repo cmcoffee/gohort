@@ -1932,6 +1932,10 @@
         var overlay = document.createElement('div');
         overlay.className = 'ui-form-modal-overlay';
         overlay.style.display = 'flex';
+        // On the framework's one dialog counter (core/ui prelude).
+        overlay.setAttribute('data-ui-modal', '1');
+        if (window.uiNextModalZ) overlay.style.zIndex = String(window.uiNextModalZ());
+        var released = false;
         var modal = document.createElement('div');
         modal.className = 'ui-form-modal';
         var header = document.createElement('div');
@@ -1948,10 +1952,18 @@
         function close(choice) {
           document.removeEventListener('keydown', onKey);
           overlay.remove();
+          if (!released) { released = true; if (window.uiReleaseModalZ) window.uiReleaseModalZ(); }
           onPick(choice);
         }
         function onKey(e) {
-          if (e.key === 'Escape') { e.preventDefault(); close(null); }
+          if (e.key !== 'Escape') return;
+          // The top dialog only, or Escape in one above closes this too.
+          var mine = Number(overlay.style.zIndex) || 0;
+          var others = document.querySelectorAll('[data-ui-modal]');
+          for (var i = 0; i < others.length; i++) {
+            if ((Number(others[i].style.zIndex) || 0) > mine) return;
+          }
+          e.preventDefault(); close(null);
         }
         function mkBtn(label, primary, onClick) {
           var b = document.createElement('button');

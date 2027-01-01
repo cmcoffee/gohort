@@ -171,3 +171,40 @@ func funcHeader(fn string) string {
 	}
 	return line
 }
+
+// Every dialog built by hand takes its layer from the framework's one
+// counter (uiNextModalZ) and gives it back (uiReleaseModalZ). One pinned at
+// its stylesheet's z-index opened level with a dialog already open, or under
+// it, and Escape in either closed both (Servitor's, 0.9.1427, then five more).
+// Not a security class: the same kind of sweep, for the same reason.
+func TestHandBuiltDialogsShareTheLayerCounter(t *testing.T) {
+	overlay := regexp.MustCompile(`(className\s*=\s*|class:\s*)['"]([\w -]*-overlay)\b[\w -]*['"]`)
+	check := func(path, src string) {
+		at := overlay.FindAllStringSubmatchIndex(src, -1)
+		for _, m := range at {
+			end := m[1] + 1500
+			if end > len(src) {
+				end = len(src)
+			}
+			if !strings.Contains(src[m[0]:end], "uiNextModalZ") {
+				t.Errorf("%s:%d: the dialog %q does not take a layer from uiNextModalZ", path, strings.Count(src[:m[0]], "\n")+1, src[m[4]:m[5]])
+			}
+		}
+		if len(at) > 0 && !strings.Contains(src, "uiReleaseModalZ") {
+			t.Errorf("%s: dialogs take layers and never give them back (uiReleaseModalZ)", path)
+		}
+	}
+	serverSources(t, false, check)
+	for _, root := range []string{"apps", "core", "private/"} {
+		filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !(strings.HasSuffix(path, ".js") || strings.HasSuffix(path, ".html")) {
+				return nil
+			}
+			src, err := os.ReadFile(path)
+			if err == nil {
+				check(filepath.ToSlash(path), string(src))
+			}
+			return nil
+		})
+	}
+}

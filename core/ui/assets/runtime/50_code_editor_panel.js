@@ -1138,13 +1138,35 @@
     var modalBox = el('div', {class: 'ui-cw-modal-box'});
     modalOverlay.appendChild(modalBox);
     document.body.appendChild(modalOverlay);
-    function openModal()  { modalOverlay.classList.add('open'); }
+    // On the one dialog counter while open: a layer taken on open and given
+    // back on close, once each, as the overlay is reused between openings.
+    modalOverlay.setAttribute('data-ui-modal', '1');
+    var modalLayered = false;
+    function openModal() {
+      if (!modalLayered) {
+        modalLayered = true;
+        modalOverlay.style.zIndex = String(window.uiNextModalZ());
+      }
+      modalOverlay.classList.add('open');
+    }
     function closeModal() {
       modalOverlay.classList.remove('open');
       modalBox.innerHTML = '';
+      if (modalLayered) {
+        modalLayered = false;
+        modalOverlay.style.zIndex = '';
+        window.uiReleaseModalZ();
+      }
     }
     document.addEventListener('keydown', function(ev) {
-      if (ev.key === 'Escape' && modalOverlay.classList.contains('open')) closeModal();
+      if (ev.key !== 'Escape' || !modalOverlay.classList.contains('open')) return;
+      // The top dialog only: a confirm opened above this one takes its own.
+      var mine = Number(modalOverlay.style.zIndex) || 0;
+      var others = document.querySelectorAll('[data-ui-modal]');
+      for (var i = 0; i < others.length; i++) {
+        if ((Number(others[i].style.zIndex) || 0) > mine) return;
+      }
+      closeModal();
     });
 
     // --- Reference-collections modal ---

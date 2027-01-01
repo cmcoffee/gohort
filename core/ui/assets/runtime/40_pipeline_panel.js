@@ -374,6 +374,11 @@
         // No backdrop-click-to-close: a text-selection drag ending on the
         // backdrop would dismiss mid-copy. Close via the × button.
         var overlay = el('div', {class: 'ui-pl-modal-overlay'});
+        // On the one dialog counter: pinned at the stylesheet's layer, a
+        // dialog opened from this one (a confirm) landed level with it.
+        overlay.setAttribute('data-ui-modal', '1');
+        overlay.style.zIndex = String(window.uiNextModalZ());
+        var released = false;
         var modal = el('div', {class: 'ui-pl-modal'});
         var header = el('div', {class: 'ui-pl-modal-h'});
         header.appendChild(el('div', {class: 'ui-pl-modal-title'}, [action.label || 'Related']));
@@ -445,7 +450,10 @@
         modal.appendChild(body);
         overlay.appendChild(modal);
         document.body.appendChild(overlay);
-        function close() { overlay.remove(); }
+        function close() {
+          overlay.remove();
+          if (!released) { released = true; window.uiReleaseModalZ(); }
+        }
       }).catch(function(err) {
         showToast('Related failed: ' + err.message);
       }).then(function() {
@@ -456,6 +464,10 @@
 
     function openStreamModal(action, url) {
       var overlay = el('div', {class: 'ui-pl-modal-overlay'});
+      // On the one dialog counter: its actions open confirms above it.
+      overlay.setAttribute('data-ui-modal', '1');
+      overlay.style.zIndex = String(window.uiNextModalZ());
+      var released = false;
       var modal = el('div', {class: 'ui-pl-modal'});
       var header = el('div', {class: 'ui-pl-modal-h'});
       var titleEl = el('div', {class: 'ui-pl-modal-title'}, [action.label || 'Report']);
@@ -590,6 +602,7 @@
         reportReveal.stop();
         ctrl.abort();
         overlay.remove();
+        if (!released) { released = true; window.uiReleaseModalZ(); }
       }
 
       fetch(url, {signal: ctrl.signal}).then(function(r) {

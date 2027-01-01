@@ -29,6 +29,12 @@ const adminUsersCSS = `
 const adminUsersModalJS = `function el(tag, attrs, kids){ var n=document.createElement(tag); if(attrs) for(var k in attrs){ if(k==='text') n.textContent=attrs[k]; else if(k==='class') n.className=attrs[k]; else n.setAttribute(k,attrs[k]); } (kids||[]).forEach(function(c){ n.appendChild(typeof c==='string'?document.createTextNode(c):c); }); return n; }
   function openModal(user, ctx){
     var overlay = el('div', {class:'admu-overlay'});
+    // On the framework's one dialog counter, so the alert it opens on
+    // success, or anything else, lands above it rather than beside it.
+    overlay.setAttribute('data-ui-modal', '1');
+    if (window.uiNextModalZ) overlay.style.zIndex = String(window.uiNextModalZ());
+    var released = false;
+    function close(){ overlay.remove(); if (!released) { released = true; if (window.uiReleaseModalZ) window.uiReleaseModalZ(); } }
     var pw = el('input', {type:'password', class:'admu-in', placeholder:'New password (6+ characters)', autocomplete:'new-password'});
     pw.style.display='none';
     var rLink = el('input', {type:'radio', name:'admu-mode', value:'link'}); rLink.checked=true;
@@ -39,7 +45,7 @@ const adminUsersModalJS = `function el(tag, attrs, kids){ var n=document.createE
     var linkBox = el('div', {class:'admu-link'}); linkBox.style.display='none';
     var doBtn = el('button', {class:'ui-row-btn primary'}, ['Reset']);
     var cancel = el('button', {class:'ui-row-btn'}, ['Close']);
-    cancel.addEventListener('click', function(){ overlay.remove(); });
+    cancel.addEventListener('click', close);
     doBtn.addEventListener('click', function(){
       var mode = rSet.checked ? 'set' : 'link';
       var body = {mode:mode};
@@ -50,7 +56,7 @@ const adminUsersModalJS = `function el(tag, attrs, kids){ var n=document.createE
         .then(function(r){ return r.ok ? r.json() : r.text().then(function(t){ throw new Error(t||('HTTP '+r.status)); }); })
         .then(function(d){
           doBtn.disabled=false; doBtn.textContent=o;
-          if(d.status==='password_set'){ overlay.remove(); if(ctx&&ctx.reload) ctx.reload(); (window.uiAlert||window.alert)('Password updated for '+user+'.'); return; }
+          if(d.status==='password_set'){ close(); if(ctx&&ctx.reload) ctx.reload(); (window.uiAlert||window.alert)('Password updated for '+user+'.'); return; }
           msg.textContent = d.emailed ? ('Reset link emailed to '+user+'.') : 'Mail not configured, copy this link:'; msg.className='admu-msg ok';
           linkBox.innerHTML=''; linkBox.style.display='';
           var code=el('code',{text:d.link}); var cp=el('button',{class:'ui-row-btn'},['Copy']);
