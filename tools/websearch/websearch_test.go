@@ -2,6 +2,7 @@ package websearch
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -280,5 +281,94 @@ func TestWebSearchSaysTheEnginesSpelling(t *testing.T) {
 	}
 	if out, err := SearchWithProvider(SearchRequest{Query: "nemotorn", Provider: "finder"}); err != nil || out != "1. Nemotron\n   https://example.org/n\n   A model." {
 		t.Errorf("SearchWithProvider: %q %v", out, err)
+	}
+}
+
+// posing is a connection that reports the address it is told to, so a test
+// server on loopback can stand for a site on the internet.
+type posing struct {
+	net.Conn
+	as net.Addr
+}
+
+func (p posing) RemoteAddr() net.Addr { return p.as }
+
+// A page fetch checks the site's certificate (it checked none until
+// 0.9.1432), except from a private address, from a site or domain the
+// administrator excepted, or with checks off for every site.
+func TestAFetchChecksTheCertificateUnlessExcepted(t *testing.T) {
+	saved := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = saved })
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("page")) }))
+	defer srv.Close()
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	get := func(host string, at net.IP) error {
+		t.Helper()
+		tr := &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			c, err := (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+			if err != nil {
+				return nil, err
+			}
+			return posing{c, &net.TCPAddr{IP: at, Port: 443}}, nil
+		}}
+		certCheckedTLS(tr)
+		resp, err := (&http.Client{Transport: tr}).Get("https://" + net.JoinHostPort(host, port) + "/")
+		if err == nil {
+			resp.Body.Close()
+		}
+		return err
+	}
+	public, lan := net.ParseIP("203.0.113.7"), net.ParseIP("192.168.1.20")
+	if err := get("a.site.example", public); err == nil || !strings.Contains(err.Error(), "certificate") {
+		t.Errorf("a public site with a certificate of its own making: %v", err)
+	}
+	if err := get("a.site.example", lan); err != nil {
+		t.Errorf("a server on this network: %v", err)
+	}
+	list := AdminSites.CertExceptions()
+	if err := list.Add(RootDB, "a.site.example", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := get("a.site.example", public); err != nil {
+		t.Errorf("an excepted site: %v", err)
+	}
+	if err := get("b.site.example", public); err == nil {
+		t.Error("a site beside an excepted one went unchecked")
+	}
+	list.Remove(RootDB, "a.site.example")
+	if err := get("a.site.example", public); err == nil {
+		t.Error("a site taken off the list is still unchecked")
+	}
+	if err := list.Add(RootDB, "site.example", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := get("b.site.example", public); err == nil {
+		t.Error("one site excepted covered the sites under it")
+	}
+	list.Remove(RootDB, "site.example")
+	if err := list.Add(RootDB, "example", true); err == nil {
+		t.Error("a whole top-level domain was taken as one exception")
+	}
+	if err := list.Add(RootDB, "site.example", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := get("b.site.example", public); err != nil {
+		t.Errorf("a site under an excepted domain: %v", err)
+	}
+	if err := get("notsite.example", public); err == nil {
+		t.Error("a name that only ends the same way went unchecked")
+	}
+	list.Remove(RootDB, "site.example")
+	list.SetEveryOff(RootDB, true)
+	if !list.EveryOff(RootDB) || get("other.example", public) != nil {
+		t.Error("with checks off for every site, a fetch still checked")
+	}
+	if len(list.List(RootDB)) != 0 {
+		t.Errorf("the switch shows as a site: %v", list.List(RootDB))
+	}
+	list.SetEveryOff(RootDB, false)
+	if err := get("other.example", public); err == nil {
+		t.Error("with checks back on, a fetch went unchecked")
 	}
 }

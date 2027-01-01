@@ -65,6 +65,7 @@ Sign in to the web dashboard and visit **/admin**. Almost every operational sett
 - Costs tab: spend chart, per-tier rates, cost-by-source breakdown
 - Tuning tab: framework knobs (timeouts, caps, budgets) with revert-to-default
 - Vector index stats
+- Oversight: sites agents may send to, package sources, and sites whose certificate a page fetch does not check (public sites are checked; private addresses are not; a switch turns checks off everywhere)
 - Maintenance one-shots, scheduled tasks
 - User management, default apps, signup policy, lockout
 

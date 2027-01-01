@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -1431,13 +1432,13 @@ func fetchArticleInternal(ctx context.Context, target_url string, max_chars int)
 	}
 
 	// The address dialled is checked, redirects included, which a plain
-	// client did not do: a public page could redirect inward. Certificates
-	// are not checked, as they never were on this read, so a site on this
-	// network with its own certificate still reads.
+	// client did not do: a public page could redirect inward. A site's
+	// certificate is checked unless the address dialled is a private one or
+	// the administrator excepted the site (certCheckedTLS).
 	client := sourcehooks.FetchHTTPClient(ctx)
 	tr := sourcehooks.BaseTransport(client.Transport)
-	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
-	tr.TLSHandshakeTimeout, tr.ResponseHeaderTimeout = 5*time.Second, 10*time.Second
+	certCheckedTLS(tr)
+	tr.ResponseHeaderTimeout = 10 * time.Second
 	readCtx, cancel := context.WithTimeout(ctx, pageReadLimit)
 	defer cancel()
 	req, err := http.NewRequestWithContext(readCtx, "GET", target_url, nil)
@@ -2105,4 +2106,57 @@ func nonPublicRefusal(target, host string, sess *ToolSession) error {
 		}
 	}
 	return fmt.Errorf("refusing to fetch non-public host: %s", host)
+}
+
+// fetchTLSHandshake bounds a page fetch's TLS handshake.
+const fetchTLSHandshake = 5 * time.Second
+
+// certCheckedTLS makes tr's HTTPS connections check the site's certificate,
+// except where certSkipped says not to. Until 0.9.1432 this read checked no
+// certificate at all, so anyone on the path to a public site could hand an
+// agent a page of their own. The dial is tr's own, the guarded one, so what
+// may be reached is unchanged; only the handshake is done here, because
+// whether to check depends on the address the dial reached.
+func certCheckedTLS(tr *http.Transport) {
+	dial := tr.DialContext
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	tr.TLSClientConfig = nil
+	tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		conn := tls.Client(raw, &tls.Config{
+			ServerName:         host,
+			InsecureSkipVerify: certSkipped(host, raw.RemoteAddr()),
+			NextProtos:         []string{"http/1.1"},
+		})
+		hctx, cancel := context.WithTimeout(ctx, fetchTLSHandshake)
+		defer cancel()
+		if err := conn.HandshakeContext(hctx); err != nil {
+			raw.Close()
+			return nil, err
+		}
+		return conn, nil
+	}
+}
+
+// certSkipped reports whether a fetch from host, dialled at remote, goes
+// without checking the certificate: a private address (a server on this
+// network, which often has a certificate of its own making; only a fetch
+// that may reach this network dials one), or a site the administrator
+// excepted under Oversight, Sites Whose Certificate Is Not Checked.
+func certSkipped(host string, remote net.Addr) bool {
+	if a, ok := remote.(*net.TCPAddr); ok && a.IP != nil {
+		if ip := a.IP; ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+			return true
+		}
+	}
+	return AdminSites.CertExceptions().Skipped(RootDB, host)
 }

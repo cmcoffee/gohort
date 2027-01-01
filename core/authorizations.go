@@ -1269,3 +1269,127 @@ func tunnelRefusal(host string) string {
 	}
 	return fmt.Sprintf("NOT CONNECTED: %s is not a package source and the owner has not trusted it, so the proxy does not connect to it: a connection through it could carry an upload as easily as a download, and gohort cannot see which. To read from %s, use curl or wget here, or the fetch_url tool; to send to it, use fetch_url, which asks the owner first. If installs need it, tell the person: an administrator can add it under Admin > Oversight > Package sources, or the owner can trust it for this agent under Network on its Security page.", host, host)
 }
+
+// --- sites whose certificate is not checked ----------------------------------
+//
+// A page fetch (fetch_url's reader) checks a site's certificate. It does not
+// on a private address (this network's own servers, which often carry a
+// certificate of their own making), and on the administrator's exceptions
+// here: a site, a whole domain, or every site at once (certEveryKey), the
+// switch that puts back how every fetch read before certificates were
+// checked. Reached through the administrator's site list so it adds no name
+// to core's namespace.
+
+// certExceptionsTable holds host -> siteKindSite or siteKindDomain, and
+// certEveryKey -> certEveryKey when checks are off for every site.
+const certExceptionsTable = "fetch_cert_exceptions"
+
+// certEveryKey is the entry that turns checks off for every site. Not a host
+// name, so no site can collide with it.
+const certEveryKey = "*"
+
+const (
+	certSite   = "site"
+	certDomain = "domain"
+)
+
+// CertExceptions is the administrator's list of sites whose certificate a
+// page fetch does not check.
+func (adminSiteList) CertExceptions() certExceptionList { return certExceptionList{} }
+
+type certExceptionList struct{}
+
+// certException is one entry as the administrator sees it.
+type certException struct {
+	Host   string `json:"host"`
+	Domain bool   `json:"domain"`
+}
+
+// Skipped reports whether a fetch from host goes without checking its
+// certificate: checks are off for every site, or host is on the list, as
+// itself or under a domain on it.
+func (certExceptionList) Skipped(db Database, host string) bool {
+	host = packageSourceHost(host)
+	if db == nil || host == "" {
+		return false
+	}
+	var v string
+	if db.Get(certExceptionsTable, certEveryKey, &v) && v == certEveryKey {
+		return true
+	}
+	for h := host; h != ""; {
+		if db.Get(certExceptionsTable, h, &v) && (h == host || v == certDomain) {
+			return true
+		}
+		i := strings.IndexByte(h, '.')
+		if i < 0 {
+			break
+		}
+		h = h[i+1:]
+	}
+	return false
+}
+
+// EveryOff reports whether checks are off for every site.
+func (certExceptionList) EveryOff(db Database) bool {
+	var v string
+	return db != nil && db.Get(certExceptionsTable, certEveryKey, &v) && v == certEveryKey
+}
+
+// SetEveryOff turns checks off for every site, or back on.
+func (certExceptionList) SetEveryOff(db Database, off bool) {
+	if db == nil {
+		return
+	}
+	if off {
+		db.Set(certExceptionsTable, certEveryKey, certEveryKey)
+		return
+	}
+	db.Unset(certExceptionsTable, certEveryKey)
+}
+
+// List is the sites and domains on the list, sorted by host.
+func (certExceptionList) List(db Database) []certException {
+	out := []certException{}
+	if db == nil {
+		return out
+	}
+	for _, h := range db.Keys(certExceptionsTable) {
+		if h == certEveryKey {
+			continue
+		}
+		var v string
+		db.Get(certExceptionsTable, h, &v)
+		out = append(out, certException{Host: h, Domain: v == certDomain})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Host < out[j].Host })
+	return out
+}
+
+// Add puts a site, or with domain a whole domain, on the list. host must
+// already be a site (SiteFromInput). A domain is at least two labels: a
+// whole top-level domain is not one exception.
+func (certExceptionList) Add(db Database, host string, domain bool) error {
+	host = packageSourceHost(host)
+	switch {
+	case db == nil || host == "" || host == certEveryKey:
+		return fmt.Errorf("no site given")
+	case domain && !strings.Contains(host, "."):
+		return fmt.Errorf("name a domain under a top-level one, like example.com, not %s alone", host)
+	}
+	kind := certSite
+	if domain {
+		kind = certDomain
+	}
+	db.Set(certExceptionsTable, host, kind)
+	return nil
+}
+
+// Remove takes host off the list.
+func (certExceptionList) Remove(db Database, host string) {
+	host = packageSourceHost(host)
+	if db == nil || host == "" || host == certEveryKey {
+		return
+	}
+	db.Unset(certExceptionsTable, host)
+}

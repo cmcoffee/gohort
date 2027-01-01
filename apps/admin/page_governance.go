@@ -19,6 +19,8 @@ func (a *AdminApp) governanceSections() []ui.Section {
 		// Where a command's proxy may download from without asking: the
 		// package registries, which the administrator can change.
 		packageSourcesSection(),
+		// What a page fetch does not check the certificate of.
+		certExceptionsSection(),
 		// The trail those decisions leave, and what queries leaving say.
 		outboundRecordSection(),
 		{
