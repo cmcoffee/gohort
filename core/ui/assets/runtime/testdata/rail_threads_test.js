@@ -118,7 +118,14 @@ setTimeout(function() {
       /text-align:center/.test(meta.children[1].style.cssText));
     check('who it is with stands out: the accent colour, a little bolder',
       /font-weight:600;color:var\(--accent/.test(meta.children[1].style.cssText));
-    var stamp = new Date('2026-11-12T15:05:00Z').toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+    // The year shows when it is not this one, so the stamp is built the same
+    // way: a fixed date passes in its own year and every one after.
+    var began = new Date('2026-11-12T15:05:00Z');
+    var stampOpts = {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'};
+    if (began.getFullYear() !== new Date().getFullYear()) stampOpts.year = 'numeric';
+    var stamp = began.toLocaleString([], stampOpts);
+    check('a thread from another year says which',
+      began.getFullYear() === new Date().getFullYear() || whenOf(handoff).indexOf('2026') >= 0);
     check('below, centered: a hand-off is when it began, no stand-in title',
       whenOf(handoff) === stamp && /text-align:center/.test(line(handoff, 'ui-threads-when').style.cssText));
     check('a thread with a title of its own keeps it, before when it began',
