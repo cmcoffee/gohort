@@ -17,6 +17,7 @@ Your assistant is the agent you talk to. It answers questions, uses tools, and h
 - You can change anything later: open the agent's menu and choose **Agent › Edit**.
 - To make another agent, press **New agent** in the agents list.
 - Set your timezone on **Account** so "today" and schedules use your time, not the server's.
+- **Live** at the top of the page lists the work running now. Click a job to watch it over the page you are on, as on the dashboard; **Go to** takes you to the agent or app doing it, and **Close** brings you back.
 - Your agent can read pages on the internet and on your network, but not on the machine gohort itself runs on (localhost, 127.0.0.1): only an administrator's agent reads there. To reach a service on that machine, use its address on your network.
 
 ## Related

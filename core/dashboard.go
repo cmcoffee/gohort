@@ -1231,7 +1231,22 @@ func (d dashboardHost) handleTeamPanel(w http.ResponseWriter, r *http.Request) {
 // see it (ViewLive).
 func (d dashboardHost) handleLive(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(d.viewLive(r, AllLiveSessions()))
+	entries := d.viewLive(r, AllLiveSessions())
+	out := make([]liveListed, len(entries))
+	for i, e := range entries {
+		out[i].LiveEntry = e
+		out[i].Goto, out[i].GotoLabel = liveGoto(e)
+	}
+	json.NewEncoder(w).Encode(out)
+}
+
+// liveListed is an entry as /api/live serves it: with the "Go to" button the
+// dashboard's panel offers for it (liveGoto), so the live pill opens the
+// work in the same panel with the same way on to what is doing it.
+type liveListed struct {
+	LiveEntry
+	Goto      string `json:"goto,omitempty"`
+	GotoLabel string `json:"goto_label,omitempty"`
 }
 
 // liveHost is the mounted dashboard, for ViewLive: which apps there are to

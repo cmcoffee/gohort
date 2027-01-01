@@ -1255,3 +1255,41 @@ func TestADashboardLoadAsksEachAppOnce(t *testing.T) {
 		t.Errorf("one load asked for cards %d times and pins %d times, want once each", cards, pins)
 	}
 }
+
+// /api/live carries the dashboard panel's "Go to" for each row (liveGoto),
+// so the live pill opens work in the same panel with the same way on: the
+// owner's own destination for their work, and nobody else's.
+func TestTheLiveListCarriesTheDashboardsGoTo(t *testing.T) {
+	withUsers(t)
+	AuthSetUser(AuthDB(), "bo", "pw", false)
+	AuthSetUser(AuthDB(), "cy", "pw", false)
+	work := []LiveEntry{
+		{ID: "unit-bo-run", App: "helper", Label: "bo's run", Owner: "bo", Goto: "/agents/chat?id=bo1"},
+		{ID: "unit-cy-run", App: "Tax helper", Label: "cy's run", Owner: "cy", Goto: "/agents/chat?id=cy1"},
+	}
+	RegisterLiveProvider(func() []LiveEntry { return work })
+	t.Cleanup(func() { work = nil })
+	w := httptest.NewRecorder()
+	dashboardHost{}.handleLive(w, asUser(t, "/api/live", "bo"))
+	var items []struct {
+		ID        string `json:"id"`
+		Goto      string `json:"goto"`
+		GotoLabel string `json:"goto_label"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &items); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, it := range items {
+		got[it.ID] = it.Goto + " | " + it.GotoLabel
+	}
+	if got["unit-bo-run"] != "/agents/chat?id=bo1 | Go to helper" {
+		t.Errorf("bo's own run: %q", got["unit-bo-run"])
+	}
+	if g, ok := got["unit-cy-run"]; !ok || g != " | " {
+		t.Errorf("cy's run, to bo: %q (listed %v)", g, ok)
+	}
+	if strings.Contains(w.Body.String(), "cy1") {
+		t.Errorf("cy's destination reached bo: %s", w.Body.String())
+	}
+}

@@ -951,7 +951,30 @@
           });
           row.appendChild(stop);
         }
+        row.addEventListener('click', function(ev) { openLiveRow(it, ev); });
         liveMenu.appendChild(row);
+      }
+      // A plain click opens the work over this page, in the panel the
+      // dashboard opens it in, with the same "Go to" button on to what is
+      // doing it (the server's goto), so the two look at running work the
+      // same way. A modified click still takes the link, to a tab of its
+      // own; a row that is this very page is left to the link, and so is one
+      // with nowhere to go, whose '#' is this page too.
+      function openLiveRow(it, ev) {
+        if (!window.uiOpenPanel || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+        var href = liveHref(it);
+        if (!href || liveRowIsHere(href)) return;
+        ev.preventDefault();
+        closeLiveMenu();
+        window.uiOpenPanel({url: href, title: it.topic || it.label || 'Untitled', item: true,
+          go: it.goto ? {url: it.goto, label: it.goto_label} : null});
+      }
+      // liveRowIsHere says href is the page already open.
+      function liveRowIsHere(href) {
+        try {
+          var u = new URL(href, location.href);
+          return u.origin === location.origin && u.pathname === location.pathname && u.search === location.search;
+        } catch (e) { return false; }
       }
       // liveTitle says the counts in words. Built as a list so the sentence
       // stays true when a category is empty — "2 running" rather than
