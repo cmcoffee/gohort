@@ -23,6 +23,7 @@ import (
 	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/gohort/core/sandbox"
 	"github.com/cmcoffee/gohort/core/sourcehooks"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 // EnsureGohortLibDir must drop the executable fetch-family shims into the
@@ -249,9 +250,19 @@ func TestGitRunsInTheSandboxAndFetchesThroughTheHook(t *testing.T) {
 		t.Error("a refused push sent a request")
 	}
 	mu.Unlock()
-	// A person's run reaches this network, as fetch_url does: a server here
-	// that no credential covers is cloned plainly.
-	if out, code := run("clone", uncovered.URL+"/repo.git", "copy2"); code != 0 {
+	// A person's run reaches this network, as fetch_url does, and the
+	// machine gohort runs on only when the person is an administrator: a
+	// server here that no credential covers is cloned plainly by theirs, and
+	// refused to anyone else's. (The test server is on this machine.)
+	if out, code := run("clone", uncovered.URL+"/repo.git", "copy2"); code == 0 {
+		t.Errorf("a person's run cloned from this machine:\n%s", out)
+	}
+	adb := &DBase{Store: kvlite.MemStore()}
+	AuthSetUser(adb, "owner", "pw", true)
+	prevAuth := AuthDB
+	AuthDB = func() Database { return adb }
+	t.Cleanup(func() { AuthDB = prevAuth })
+	if out, code := run("clone", uncovered.URL+"/repo.git", "copy3"); code != 0 {
 		t.Errorf("a server on this network no credential covers: exit %d\n%s", code, out)
 	}
 }
@@ -289,7 +300,8 @@ func TestGitRelayCarriesFetchesOnly(t *testing.T) {
 //   - with no token the proxy asks for one;
 //   - a port other than https's is refused;
 //   - a site the owner has not trusted is refused;
-//   - loopback stays out of reach once the test's opening is gone.
+//   - once the test's opening is gone, the machine gohort runs on is out of
+//     a person's reach and within an administrator's.
 func TestProxyReachesOutOfAClosedSandboxThroughTheRelay(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("bubblewrap not available")
@@ -374,10 +386,32 @@ func TestProxyReachesOutOfAClosedSandboxThroughTheRelay(t *testing.T) {
 	if out := run([]string{"fetch", "proxy"}); !strings.Contains(out, "403") || strings.Contains(out, "through the tunnel") {
 		t.Errorf("a port other than https's is refused:\n%s", out)
 	}
-	relayDial, relayConnectPorts = prevDial, map[string]bool{"443": true, port: true}
-	fetch("https://127.0.0.2:"+port+"/x", "")
+	// With the test's opening gone, the tunnel dials as it runs, to a server
+	// on this machine (on 127.0.0.2, which the run does not exempt from its
+	// proxy as it does 127.0.0.1): refused to a person's run, let through on
+	// an administrator's.
+	ln2, err := net.Listen("tcp", "127.0.0.2:0")
+	if err != nil {
+		t.Skipf("cannot listen on 127.0.0.2: %v", err)
+	}
+	here := httptest.NewUnstartedServer(srv.Config.Handler)
+	here.Listener.Close()
+	here.Listener = ln2
+	here.StartTLS()
+	defer here.Close()
+	_, port2, _ := net.SplitHostPort(ln2.Addr().String())
+	relayDial, relayConnectPorts = prevDial, map[string]bool{"443": true, port2: true}
+	fetch("https://127.0.0.2:"+port2+"/x", "")
 	if out := run([]string{"fetch", "proxy"}); !strings.Contains(out, "502") || strings.Contains(out, "through the tunnel") {
-		t.Errorf("a loopback address is out of a tunnel's reach:\n%s", out)
+		t.Errorf("a person's tunnel reached the machine gohort runs on:\n%s", out)
+	}
+	adb := &DBase{Store: kvlite.MemStore()}
+	AuthSetUser(adb, "owner", "pw", true)
+	prevAuth := AuthDB
+	AuthDB = func() Database { return adb }
+	t.Cleanup(func() { AuthDB = prevAuth })
+	if out := run([]string{"fetch", "proxy"}); !strings.Contains(out, "through the tunnel") {
+		t.Errorf("an administrator's tunnel to this machine should get through:\n%s", out)
 	}
 }
 
@@ -538,9 +572,10 @@ func TestTheRelayForwarderAndGitNotesCarryTheRunsToken(t *testing.T) {
 	}
 }
 
-// A tunnel dials with its run's reach: a context marked for this network
-// (a person's run) reaches a server here, an unmarked one (a person outside
-// gohort) is refused where it dials.
+// A tunnel dials with its run's reach: a context marked for this machine (an
+// administrator's run) reaches a server here, one marked for this network
+// only (anyone else's) is refused this machine, an unmarked one (a person
+// outside gohort) is refused it as non-public, each where it dials.
 func TestATunnelDialsWithItsRunsReach(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -556,11 +591,14 @@ func TestATunnelDialsWithItsRunsReach(t *testing.T) {
 			c.Close()
 		}
 	}()
-	c, err := relayDial(sourcehooks.WithNetworkReach(context.Background()), ln.Addr().String())
+	c, err := relayDial(sourcehooks.WithThisMachineReach(context.Background()), ln.Addr().String())
 	if err != nil {
-		t.Fatalf("a person's tunnel to this network: %v", err)
+		t.Fatalf("an administrator's tunnel to this machine: %v", err)
 	}
 	c.Close()
+	if _, err := relayDial(sourcehooks.WithNetworkReach(context.Background()), ln.Addr().String()); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+		t.Errorf("a person's tunnel reached this machine: %v", err)
+	}
 	if _, err := relayDial(context.Background(), ln.Addr().String()); err == nil || !strings.Contains(err.Error(), "non-public") {
 		t.Errorf("an unmarked tunnel reached this network: %v", err)
 	}

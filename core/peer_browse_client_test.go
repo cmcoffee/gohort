@@ -231,7 +231,8 @@ func TestBrowseRoutesToAConnector(t *testing.T) {
 }
 
 // A person's page may be on this network, rendered here: never at a cloud
-// metadata address, never for a turn of a person outside gohort or unmarked
+// metadata address, not on the machine gohort runs on unless the person is an
+// administrator, never for a turn of a person outside gohort or unmarked
 // work (a peer's), and never sent to a peer renderer, which could not reach
 // it and is not told its address.
 func TestBrowseForReachesThisNetworkRenderedHere(t *testing.T) {
@@ -250,6 +251,12 @@ func TestBrowseForReachesThisNetworkRenderedHere(t *testing.T) {
 	}
 	if _, err := BrowseFor(here, "http://169.254.169.254/", 100); err == nil || !strings.Contains(err.Error(), "metadata") {
 		t.Errorf("the metadata address: %v", err)
+	}
+	// The machine gohort runs on is an administrator's to render; a person's
+	// page there is refused before the renderer is asked.
+	before := local
+	if _, err := BrowseFor(here, "http://localhost:7001/", 100); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") || local != before {
+		t.Errorf("a person's page on this machine: %v (rendered %d)", err, local-before)
 	}
 	for name, ctx := range map[string]context.Context{
 		"unmarked":    context.Background(),

@@ -1757,8 +1757,10 @@ func fetchAutofillURL(ctx context.Context, u string) ([]byte, string, error) {
 	if parsed.Hostname() == "" {
 		return nil, "", fmt.Errorf("missing host")
 	}
-	// A collection is its owner's, a person here: fetch_url's reach, this
-	// network as well as the internet, never a cloud metadata address.
+	// A collection is its owner's, a person here: this network as well as the
+	// internet, never a cloud metadata address, and not the machine gohort
+	// runs on, which an ingest has no administrator behind it to reach
+	// (checked where the connection is made).
 	if err := RefuseHostFor(u, false); err != nil {
 		return nil, "", err
 	}
@@ -1776,7 +1778,7 @@ func fetchAutofillURL(ctx context.Context, u string) ([]byte, string, error) {
 	// window. The 30s fctx above stays the overall body cap.
 	// Checked at dial time too: the host check above reads the URL, not
 	// where its name resolves or where it redirects.
-	resp, err := sourcehooks.FetchHTTPClient(false).Do(req)
+	resp, err := sourcehooks.FetchHTTPClient(sourcehooks.WithNetworkReach(fctx)).Do(req)
 	if err != nil {
 		return nil, "", err
 	}

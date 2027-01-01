@@ -74,20 +74,64 @@ func TestTheNetworkDialerRefusesOnlyMetadataAddresses(t *testing.T) {
 	c.Close()
 }
 
-// FetchHTTPClient keeps a public caller off this network where it dials, and
-// lets any other reach it.
+// FetchHTTPClient and FetchDialer take their reach from the context's marks:
+// none keeps to public addresses; network reach is this network but not the
+// machine gohort runs on; this machine's reach (an administrator's) is both.
+// The test server is on this machine, so only the last reaches it.
 func TestFetchHTTPClientPicksItsReach(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("here")) }))
 	defer srv.Close()
-	resp, err := FetchHTTPClient(false).Get(srv.URL)
+	bg := context.Background()
+	resp, err := FetchHTTPClient(WithThisMachineReach(bg)).Get(srv.URL)
 	if err != nil {
-		t.Fatalf("a caller with this network's reach: %v", err)
+		t.Fatalf("a caller with this machine's reach: %v", err)
 	}
 	resp.Body.Close()
-	if _, err := FetchHTTPClient(true).Get(srv.URL); err == nil || !strings.Contains(err.Error(), "non-public") {
+	if _, err := FetchHTTPClient(WithNetworkReach(bg)).Get(srv.URL); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+		t.Errorf("a caller with this network's reach reached this machine: %v", err)
+	}
+	if _, err := FetchHTTPClient(bg).Get(srv.URL); err == nil || !strings.Contains(err.Error(), "non-public") {
 		t.Errorf("a public caller reached this network: %v", err)
 	}
-	if NetworkReachIn(context.Background()) || !NetworkReachIn(WithNetworkReach(context.Background())) {
+	addr := srv.Listener.Addr().String()
+	if c, err := FetchDialer(WithThisMachineReach(bg)).DialContext(bg, "tcp", addr); err != nil {
+		t.Errorf("a raw dial with this machine's reach: %v", err)
+	} else {
+		c.Close()
+	}
+	if _, err := FetchDialer(WithNetworkReach(bg)).DialContext(bg, "tcp", addr); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+		t.Errorf("a raw dial with this network's reach reached this machine: %v", err)
+	}
+	if _, err := FetchDialer(bg).DialContext(bg, "tcp", addr); err == nil || !strings.Contains(err.Error(), "non-public") {
+		t.Errorf("a public raw dial reached this machine, or was refused as something else: %v", err)
+	}
+	if NetworkReachIn(bg) || !NetworkReachIn(WithNetworkReach(bg)) {
 		t.Error("the reach mark does not read back")
+	}
+	if ThisMachineReachIn(WithNetworkReach(bg)) || !ThisMachineReachIn(WithThisMachineReach(bg)) || !NetworkReachIn(WithThisMachineReach(bg)) {
+		t.Error("this machine's mark does not read back, or does not carry network reach with it")
+	}
+}
+
+// A URL naming the machine gohort runs on is refused up front to a context
+// that reaches this network but not this machine, and to no other.
+func TestRefuseThisMachineFor(t *testing.T) {
+	bg := context.Background()
+	nw, machine := WithNetworkReach(bg), WithThisMachineReach(bg)
+	for _, u := range []string{"http://localhost:7001/", "http://127.0.0.1/x", "https://[::1]:8443/", "http://app.localhost/", "http://0.0.0.0/"} {
+		if err := RefuseThisMachineFor(nw, u); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+			t.Errorf("%s with network reach: %v", u, err)
+		}
+		if err := RefuseThisMachineFor(machine, u); err != nil {
+			t.Errorf("%s with this machine's reach: %v", u, err)
+		}
+		if err := RefuseThisMachineFor(bg, u); err != nil {
+			t.Errorf("%s unmarked is the public check's to refuse: %v", u, err)
+		}
+	}
+	for _, u := range []string{"http://10.0.0.5/", "https://example.com/", "http://nas.local/"} {
+		if err := RefuseThisMachineFor(nw, u); err != nil {
+			t.Errorf("%s with network reach: %v", u, err)
+		}
 	}
 }

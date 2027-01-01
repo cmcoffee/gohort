@@ -3,6 +3,9 @@ package core
 import (
 	"context"
 	"testing"
+
+	"github.com/cmcoffee/gohort/core/sourcehooks"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 // A tool's output can only suggest a recovery path the caller can actually
@@ -82,5 +85,31 @@ func TestAToolReadsTheSessionOffItsContext(t *testing.T) {
 	var none *ToolSession
 	if ToolSessionFromContext(none.ContextWithSession(context.Background())) != nil {
 		t.Error("a nil session should not be put on the context")
+	}
+}
+
+// What a session fetches reaches this network and the internet; the machine
+// gohort runs on only when the person is an administrator; and public
+// addresses only on a turn for a person outside gohort.
+func TestASessionsFetchReachFollowsItsPerson(t *testing.T) {
+	adb := &DBase{Store: kvlite.MemStore()}
+	AuthSetUser(adb, "boss", "pw", true)
+	AuthSetUser(adb, "dana", "pw", false)
+	prev := AuthDB
+	AuthDB = func() Database { return adb }
+	t.Cleanup(func() { AuthDB = prev })
+	for _, c := range []struct {
+		user             string
+		network, machine bool
+	}{
+		{"boss", true, true},
+		{"dana", true, false},
+		{"outside:key1:pat", false, false},
+	} {
+		ctx := (&ToolSession{Username: c.user}).FetchContext()
+		if sourcehooks.NetworkReachIn(ctx) != c.network || sourcehooks.ThisMachineReachIn(ctx) != c.machine {
+			t.Errorf("%s: network %v, this machine %v; want %v, %v", c.user,
+				sourcehooks.NetworkReachIn(ctx), sourcehooks.ThisMachineReachIn(ctx), c.network, c.machine)
+		}
 	}
 }

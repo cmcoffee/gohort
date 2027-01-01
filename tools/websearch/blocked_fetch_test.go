@@ -9,6 +9,8 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/sourcehooks"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 // A refusal gets a try in the browser; a page's own answer does not.
@@ -40,7 +42,7 @@ func TestARefusedFetchKeepsItsStatus(t *testing.T) {
 		http.Error(w, "nope", http.StatusForbidden)
 	}))
 	defer srv.Close()
-	_, _, err := fetchArticleInternal(pipelineFetch(), srv.URL+"/page", 8000)
+	_, _, err := fetchArticleInternal(adminFetch(), srv.URL+"/page", 8000)
 	if got := blockedFetch(err, ""); got != "HTTP 403" {
 		t.Errorf("a 403 read as %q (err %v)", got, err)
 	}
@@ -60,7 +62,7 @@ func TestAJSONOnlyAPIIsRead(t *testing.T) {
 		w.Write([]byte(body + "\n"))
 	}))
 	defer srv.Close()
-	text, _, err := fetchArticleInternal(pipelineFetch(), srv.URL+"/repos/x/y/releases", 0)
+	text, _, err := fetchArticleInternal(adminFetch(), srv.URL+"/repos/x/y/releases", 0)
 	if err != nil {
 		t.Fatalf("the API refused the fetch: %v", err)
 	}
@@ -85,10 +87,19 @@ func TestJSONTypes(t *testing.T) {
 	}
 }
 
+// adminFetch is an administrator's reach: this network and the machine gohort
+// runs on. A test server is on this machine, so it stands in for this network
+// only with this reach.
+func adminFetch() context.Context {
+	return sourcehooks.WithThisMachineReach(context.Background())
+}
+
 // A page read reaches this network, and its address is checked where it is
 // dialled, redirects included: a page that redirects to the metadata address
-// is refused, which the plain client before it followed. Unmarked work (a
-// peer's) and a turn for a person outside gohort keep to public addresses.
+// is refused, which the plain client before it followed. The machine gohort
+// runs on is an administrator's to read: the pipeline's reach, with no
+// person behind it, is refused it. Unmarked work (a peer's) and a turn for a
+// person outside gohort keep to public addresses.
 func TestAPageReadReachesThisNetworkButNeverMetadata(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/hop" {
@@ -99,10 +110,13 @@ func TestAPageReadReachesThisNetworkButNeverMetadata(t *testing.T) {
 		w.Write([]byte("an internal page"))
 	}))
 	defer srv.Close()
-	if text, _, err := fetchArticleInternal(pipelineFetch(), srv.URL+"/page", 0); err != nil || !strings.Contains(text, "internal page") {
+	if text, _, err := fetchArticleInternal(adminFetch(), srv.URL+"/page", 0); err != nil || !strings.Contains(text, "internal page") {
 		t.Errorf("a page on this network: %q %v", text, err)
 	}
-	if _, _, err := fetchArticleInternal(pipelineFetch(), srv.URL+"/hop", 0); err == nil || !strings.Contains(err.Error(), "metadata") {
+	if _, _, err := fetchArticleInternal(pipelineFetch(), srv.URL+"/page", 0); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+		t.Errorf("the pipeline read a page on this machine: %v", err)
+	}
+	if _, _, err := fetchArticleInternal(adminFetch(), srv.URL+"/hop", 0); err == nil || !strings.Contains(err.Error(), "metadata") {
 		t.Errorf("a redirect to the metadata address: %v", err)
 	}
 	if _, _, err := fetchArticleInternal(pipelineFetch(), "http://169.254.169.254/latest/", 0); err == nil || !strings.Contains(err.Error(), "metadata") {
@@ -113,6 +127,21 @@ func TestAPageReadReachesThisNetworkButNeverMetadata(t *testing.T) {
 	}
 	if _, err := (&FetchURLTool{}).runImpl(map[string]any{"url": srv.URL + "/page"}, &ToolSession{Username: "outside:key1:pat"}); err == nil || !strings.Contains(err.Error(), "non-public") {
 		t.Errorf("a turn for a person outside gohort: %v", err)
+	}
+
+	// fetch_url on a person's turn: an administrator's reads this machine,
+	// anyone else's is refused it.
+	adb := &DBase{Store: kvlite.MemStore()}
+	AuthSetUser(adb, "boss", "pw", true)
+	AuthSetUser(adb, "dana", "pw", false)
+	prev := AuthDB
+	AuthDB = func() Database { return adb }
+	t.Cleanup(func() { AuthDB = prev })
+	if out, err := (&FetchURLTool{}).runImpl(map[string]any{"url": srv.URL + "/page"}, &ToolSession{Username: "boss"}); err != nil || !strings.Contains(out, "internal page") {
+		t.Errorf("an administrator's fetch_url on this machine: %q %v", out, err)
+	}
+	if out, err := (&FetchURLTool{}).runImpl(map[string]any{"url": srv.URL + "/page"}, &ToolSession{Username: "dana"}); err == nil && strings.Contains(out, "internal page") {
+		t.Errorf("a person's fetch_url read this machine: %q", out)
 	}
 }
 

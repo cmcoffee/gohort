@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -84,24 +85,46 @@ func NewPublicHTTPClient() *http.Client {
 
 // NewNetworkHTTPClient is NewPublicHTTPClient reaching this network as well
 // as the internet, every dial but a cloud metadata address's (NetworkDialer):
-// what an agent's own fetch goes through on a turn for its people.
-func NewNetworkHTTPClient() *http.Client {
+// what an administrator's agent fetches through.
+func NewNetworkHTTPClient() *http.Client { return dialledClient(NetworkDialer()) }
+
+// NewRecordHTTPClient is NewNetworkHTTPClient but for the machine gohort runs
+// on (RecordDialer): what the agent of a person who is not an administrator
+// fetches through, and work no person stands behind.
+func NewRecordHTTPClient() *http.Client { return dialledClient(RecordDialer()) }
+
+func dialledClient(d *net.Dialer) *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil // a proxy would dial on our behalf, past the check below
-	tr.DialContext = NetworkDialer().DialContext
+	tr.DialContext = d.DialContext
 	tr.TLSHandshakeTimeout = HTTPConnectTimeout
 	tr.ResponseHeaderTimeout = HTTPRequestTimeout
 	return &http.Client{Transport: StripForwarding(tr), CheckRedirect: publicRedirectCheck}
 }
 
-// FetchHTTPClient is the client an agent's fetch goes through: public
-// addresses only when public (a turn for a person outside gohort), this
-// network as well otherwise.
-func FetchHTTPClient(public bool) *http.Client {
-	if public {
+// FetchHTTPClient is the client a fetch under ctx goes through: public
+// addresses only unless ctx may reach this network (WithNetworkReach), and
+// the machine gohort runs on only when it may reach that too
+// (WithThisMachineReach).
+func FetchHTTPClient(ctx context.Context) *http.Client {
+	switch {
+	case !NetworkReachIn(ctx):
 		return NewPublicHTTPClient()
+	case ThisMachineReachIn(ctx):
+		return NewNetworkHTTPClient()
 	}
-	return NewNetworkHTTPClient()
+	return NewRecordHTTPClient()
+}
+
+// FetchDialer is FetchHTTPClient's dialer, for a raw connection under ctx.
+func FetchDialer(ctx context.Context) *net.Dialer {
+	switch {
+	case !NetworkReachIn(ctx):
+		return PublicDialer()
+	case ThisMachineReachIn(ctx):
+		return NetworkDialer()
+	}
+	return RecordDialer()
 }
 
 // networkReachKey marks a context whose fetches may reach this network
@@ -123,6 +146,28 @@ func NetworkReachIn(ctx context.Context) bool {
 		return false
 	}
 	v, _ := ctx.Value(networkReachKey{}).(bool)
+	return v
+}
+
+// thisMachineReachKey marks a context whose fetches may reach the machine
+// gohort runs on as well (WithThisMachineReach). Unmarked, a context with
+// network reach reaches this network but not this machine: its loopback holds
+// gohort's own port and services bound there for nobody else.
+type thisMachineReachKey struct{}
+
+// WithThisMachineReach is WithNetworkReach and the machine gohort runs on too:
+// set for an administrator's turn, never for anyone else's or for work no
+// person stands behind.
+func WithThisMachineReach(ctx context.Context) context.Context {
+	return context.WithValue(WithNetworkReach(ctx), thisMachineReachKey{}, true)
+}
+
+// ThisMachineReachIn reports ctx carrying WithThisMachineReach.
+func ThisMachineReachIn(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(thisMachineReachKey{}).(bool)
 	return v
 }
 
@@ -286,6 +331,22 @@ func ThisMachineHost(host string) bool {
 		return true
 	}
 	return ThisMachineIP(net.ParseIP(h))
+}
+
+// RefuseThisMachineFor refuses rawURL when it names the machine gohort runs on
+// and ctx may reach this network but not this machine (WithNetworkReach
+// without WithThisMachineReach), before anything is dialled. The dial checks
+// this too (RecordDialer); this says why up front, where a browser would show
+// only a page it could not load.
+func RefuseThisMachineFor(ctx context.Context, rawURL string) error {
+	if !NetworkReachIn(ctx) || ThisMachineReachIn(ctx) {
+		return nil
+	}
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || !ThisMachineHost(u.Hostname()) {
+		return nil
+	}
+	return fmt.Errorf("refusing to reach %s: it is the machine gohort runs on, which only an administrator's agent reaches. Use its address on this network", u.Hostname())
 }
 
 // RecordDialer is NetworkDialer for an address someone who is not an

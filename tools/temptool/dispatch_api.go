@@ -308,14 +308,14 @@ func dispatchPublicAPICall(ctx context.Context, urlStr, method, body, contentTyp
 		req.Header.Set("Content-Type", ct)
 	}
 	// fetch_url's rules: an http(s) URL on this network or the internet,
-	// never a cloud metadata address, and public addresses only on a turn
-	// for a person outside gohort (ctx unmarked), checked where the
-	// connection is made.
+	// never a cloud metadata address, the machine gohort runs on only on an
+	// administrator's turn, and public addresses only on a turn for a person
+	// outside gohort (ctx unmarked), checked where the connection is made.
 	public := !sourcehooks.NetworkReachIn(ctx)
 	if err := RefuseHostFor(urlStr, public); err != nil {
 		return "", err
 	}
-	client := sourcehooks.FetchHTTPClient(public)
+	client := sourcehooks.FetchHTTPClient(ctx)
 	client.Timeout = publicAPITimeout
 	if timeoutSec > 0 {
 		client.Timeout = time.Duration(timeoutSec) * time.Second

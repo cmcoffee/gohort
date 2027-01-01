@@ -110,7 +110,9 @@ func BrowsePeer() (RemotePeer, bool) {
 // Chromium a file:// or metadata URL; here, no caller can.
 // BrowseFor is BrowserFetchFunc with ctx: a context marked by
 // sourcehooks.WithNetworkReach (ToolSession.FetchContext) may render a page on
-// this network, rendered here; any other keeps to public addresses.
+// this network, rendered here, and on the machine gohort runs on only when it
+// is marked WithThisMachineReach too (an administrator's turn); any other
+// keeps to public addresses.
 func BrowseFor(ctx context.Context, url string, maxChars int) (string, error) {
 	return browseRouted(ctx, url, maxChars)
 }
@@ -128,6 +130,9 @@ func browseRouted(ctx context.Context, url string, maxChars int) (string, error)
 	// A page on this network is rendered here or not at all: a connector or
 	// a peer could not reach it, and is not told its address.
 	if err := RefuseHostFor(url, !sourcehooks.NetworkReachIn(ctx)); err != nil {
+		return "", err
+	}
+	if err := sourcehooks.RefuseThisMachineFor(ctx, url); err != nil {
 		return "", err
 	}
 	name, toConnector := media.ChosenConnection(strings.TrimSpace(LoadBrowseConfig().Source))

@@ -180,7 +180,7 @@ func downloadPublic(sess *ToolSession, rawURL, rel string) (int64, error) {
 		return 0, err
 	}
 	req.Header.Set("User-Agent", publicAPIUserAgent)
-	client := sourcehooks.FetchHTTPClient(sess.ForOutsideParty())
+	client := sourcehooks.FetchHTTPClient(sess.FetchContext())
 	client.Timeout = 10 * time.Minute
 	resp, err := client.Do(req)
 	if err != nil {

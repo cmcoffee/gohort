@@ -357,16 +357,17 @@ func TestSettleLooksThingsUpOnlyWhenItCan(t *testing.T) {
 }
 
 // A collection's fetch reaches this network for its owner, a person here,
-// and never a cloud metadata address, which is refused before anything is
-// sent.
+// but not the machine gohort runs on, which nobody stands behind the fetch to
+// be an administrator for, and never a cloud metadata address, which is
+// refused before anything is sent.
 func TestACollectionFetchReachesThisNetwork(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
 		w.Write([]byte("an internal document"))
 	}))
 	defer srv.Close()
-	if raw, _, err := fetchAutofillURL(context.Background(), srv.URL+"/doc"); err != nil || !strings.Contains(string(raw), "internal document") {
-		t.Errorf("a document on this network: %q %v", raw, err)
+	if raw, _, err := fetchAutofillURL(context.Background(), srv.URL+"/doc"); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+		t.Errorf("a document on this machine: %q %v", raw, err)
 	}
 	if _, _, err := fetchAutofillURL(context.Background(), "http://169.254.169.254/latest/"); err == nil || !strings.Contains(err.Error(), "metadata") {
 		t.Errorf("the metadata address: %v", err)

@@ -127,3 +127,41 @@ func TestTheNetworkGuardRefusesOnlyMetadata(t *testing.T) {
 		t.Errorf("an unmarked page on this network: %v", err)
 	}
 }
+
+// The record guard, for a page that may reach this network but not the
+// machine gohort runs on (anyone but an administrator), refuses this machine
+// and a cloud metadata address where they are dialled, before any packet. A
+// page's guard follows its context: none for unmarked work, the record guard
+// for network reach, the network guard for an administrator's.
+func TestTheRecordGuardRefusesThisMachine(t *testing.T) {
+	inside := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "internal page") }))
+	defer inside.Close()
+	g := &dialGuard{allowed: notMetadataNorThisMachine}
+	for _, addr := range []string{strings.TrimPrefix(inside.URL, "http://"), "[::1]:80", "0.0.0.0:80", "169.254.169.254:80"} {
+		if _, err := g.dial(context.Background(), "tcp", addr); err == nil || !strings.Contains(err.Error(), "refusing to connect") {
+			t.Errorf("the record guard dialled %s: %v", addr, err)
+		}
+	}
+	for _, ip := range []string{"10.0.0.5", "192.168.1.20", "8.8.8.8"} {
+		if !notMetadataNorThisMachine(net.ParseIP(ip)) {
+			t.Errorf("the record guard refuses %s", ip)
+		}
+	}
+
+	tool := &BrowsePageTool{networkGuard: "127.0.0.1:1", recordGuard: "127.0.0.1:2"}
+	bg := context.Background()
+	if g := tool.guardFor(bg); g != "" {
+		t.Errorf("unmarked work took guard %q", g)
+	}
+	if g := tool.guardFor(sourcehooks.WithNetworkReach(bg)); g != "127.0.0.1:2" {
+		t.Errorf("network reach took guard %q, want the record guard", g)
+	}
+	if g := tool.guardFor(sourcehooks.WithThisMachineReach(bg)); g != "127.0.0.1:1" {
+		t.Errorf("an administrator's reach took guard %q, want the network guard", g)
+	}
+	// And a page on this machine is refused with a reason before any
+	// browser starts, where the guard would leave only a page that failed.
+	if _, _, err := FetchPageCtx(sourcehooks.WithNetworkReach(bg), inside.URL, 100); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+		t.Errorf("a person's page on this machine: %v", err)
+	}
+}

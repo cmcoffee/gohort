@@ -150,9 +150,11 @@ type BrowsePageTool struct {
 	// windowed: the browser runs in a window on a virtual screen.
 	windowed bool
 	// networkGuard is the address of the guard a page that may reach this
-	// network goes through (pageContext); the launch's own guard keeps to
-	// public addresses.
-	networkGuard string
+	// network and the machine gohort runs on goes through (an
+	// administrator's), recordGuard the one for a page that may reach this
+	// network but not this machine (anyone else's); the launch's own guard
+	// keeps to public addresses. See pageContext.
+	networkGuard, recordGuard string
 }
 
 func (t *BrowsePageTool) Name() string       { return "browse_page" }
@@ -206,6 +208,9 @@ func (t *BrowsePageTool) launch() {
 		guard, gerr := startDialGuard(&dialGuard{})
 		if gerr == nil {
 			t.networkGuard, gerr = startDialGuard(&dialGuard{allowed: notMetadata})
+		}
+		if gerr == nil {
+			t.recordGuard, gerr = startDialGuard(&dialGuard{allowed: notMetadataNorThisMachine})
 		}
 		if gerr != nil {
 			t.initErr = fmt.Errorf("starting the browser's network guard: %w", gerr)
@@ -320,6 +325,9 @@ func (t *BrowsePageTool) fetchPage(target string, maxChars int) (string, []textu
 // its peer mark to the log lines below.
 func (t *BrowsePageTool) fetchPageCtx(parent context.Context, target string, maxChars int) (string, []textutil.PageImage, error) {
 	if err := RefuseHostFor(target, !sourcehooks.NetworkReachIn(parent)); err != nil {
+		return "", nil, err
+	}
+	if err := sourcehooks.RefuseThisMachineFor(parent, target); err != nil {
 		return "", nil, err
 	}
 	budget := browsePageTotalBudget()
@@ -479,19 +487,34 @@ type rendered struct {
 
 // pageContext is a throwaway browser context for one page (no cookies or
 // storage carried between users of the one shared profile): through the
-// network guard when ctx may reach this network
-// (sourcehooks.WithNetworkReach), else the launch's public-only guard.
+// network guard when ctx may reach this network and the machine gohort runs
+// on (sourcehooks.WithThisMachineReach), the record guard when it may reach
+// this network only (sourcehooks.WithNetworkReach), else the launch's
+// public-only guard.
 func (t *BrowsePageTool) pageContext(ctx context.Context, b *rod.Browser) (*rod.Browser, error) {
-	if !sourcehooks.NetworkReachIn(ctx) || t.networkGuard == "" {
+	guard := t.guardFor(ctx)
+	if guard == "" {
 		return b.Incognito()
 	}
-	res, err := proto.TargetCreateBrowserContext{ProxyServer: "http://" + t.networkGuard, ProxyBypassList: "<-loopback>"}.Call(b)
+	res, err := proto.TargetCreateBrowserContext{ProxyServer: "http://" + guard, ProxyBypassList: "<-loopback>"}.Call(b)
 	if err != nil {
 		return nil, err
 	}
 	inc := *b
 	inc.BrowserContextID = res.BrowserContextID
 	return &inc, nil
+}
+
+// guardFor is the guard a page under ctx goes through, "" for the launch's
+// public-only one (pageContext).
+func (t *BrowsePageTool) guardFor(ctx context.Context) string {
+	switch {
+	case !sourcehooks.NetworkReachIn(ctx):
+		return ""
+	case sourcehooks.ThisMachineReachIn(ctx):
+		return t.networkGuard
+	}
+	return t.recordGuard
 }
 
 // renderPage loads target in a throwaway browser context and returns what

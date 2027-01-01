@@ -1017,14 +1017,21 @@ func OutsidePartyIn(ctx context.Context) bool {
 	return v
 }
 
-// FetchContext is the session's context, marked to let what it fetches reach
-// this network as well as the internet (sourcehooks.WithNetworkReach), unless
-// the turn is for a person outside gohort: theirs keeps to public addresses,
-// like a peer's request, which carries no mark.
-func (s *ToolSession) FetchContext() context.Context {
-	ctx := s.Context()
-	if s.ForOutsideParty() {
+// FetchContext is the session's context, marked with the reach of what it
+// fetches (withFetchReach).
+func (s *ToolSession) FetchContext() context.Context { return s.withFetchReach(s.Context()) }
+
+// withFetchReach is ctx marked with the reach of what this session fetches:
+// this network as well as the internet (sourcehooks.WithNetworkReach), and
+// the machine gohort runs on too when the person is an administrator
+// (sourcehooks.WithThisMachineReach). A turn for a person outside gohort keeps
+// to public addresses, like a peer's request, which carries no mark.
+func (s *ToolSession) withFetchReach(ctx context.Context) context.Context {
+	switch {
+	case s.ForOutsideParty():
 		return ctx
+	case UserIsAdmin(s.Username):
+		return sourcehooks.WithThisMachineReach(ctx)
 	}
 	return sourcehooks.WithNetworkReach(ctx)
 }

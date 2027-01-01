@@ -25,6 +25,8 @@ Open the agent's chat and choose **Configure › Knowledge**.
 
 Knowledge is documents you choose. What an agent learns on its own as you talk is its memory, which is separate.
 
+A web page can be on the internet or on your network, but not on the machine gohort itself runs on (localhost, 127.0.0.1). Use the machine's address on your network instead.
+
 ## Related
 
 [What your agent remembers](memory.md)

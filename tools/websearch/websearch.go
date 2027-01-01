@@ -670,7 +670,7 @@ func fetchAndCache(parent context.Context, target, workspaceDir, mime string) (s
 		return "", "", 0, err
 	}
 	req.Header.Set("User-Agent", "gohort/fetch_url")
-	resp, err := sourcehooks.FetchHTTPClient(!sourcehooks.NetworkReachIn(ctx)).Do(req)
+	resp, err := sourcehooks.FetchHTTPClient(ctx).Do(req)
 	if err != nil {
 		return "", "", 0, err
 	}
@@ -900,7 +900,7 @@ func fetchURLDirect(sess *ToolSession, target, method, body string, customHeader
 	if body != "" && req.Header.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := sourcehooks.FetchHTTPClient(sess.ForOutsideParty()).Do(req)
+	resp, err := sourcehooks.FetchHTTPClient(sess.FetchContext()).Do(req)
 	if err != nil {
 		return "", fmt.Errorf("fetch_url: %w", err)
 	}
@@ -981,7 +981,7 @@ func fetchURLToFile(sess *ToolSession, target, absPath, displayPath string) (str
 		return "", fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("User-Agent", "gohort/fetch_url")
-	resp, err := sourcehooks.FetchHTTPClient(sess.ForOutsideParty()).Do(req)
+	resp, err := sourcehooks.FetchHTTPClient(sess.FetchContext()).Do(req)
 	if err != nil {
 		return "", fmt.Errorf("fetch failed: %w", err)
 	}
@@ -1027,7 +1027,7 @@ func peekContentType(parent context.Context, target string) (string, error) {
 	}
 	req.Header.Set("User-Agent", "gohort/fetch_url")
 	req.Header.Set("Range", "bytes=0-0")
-	resp, err := sourcehooks.FetchHTTPClient(!sourcehooks.NetworkReachIn(parent)).Do(req)
+	resp, err := sourcehooks.FetchHTTPClient(parent).Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -1434,7 +1434,7 @@ func fetchArticleInternal(ctx context.Context, target_url string, max_chars int)
 	// client did not do: a public page could redirect inward. Certificates
 	// are not checked, as they never were on this read, so a site on this
 	// network with its own certificate still reads.
-	client := sourcehooks.FetchHTTPClient(public)
+	client := sourcehooks.FetchHTTPClient(ctx)
 	tr := sourcehooks.BaseTransport(client.Transport)
 	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	tr.TLSHandshakeTimeout, tr.ResponseHeaderTimeout = 5*time.Second, 10*time.Second

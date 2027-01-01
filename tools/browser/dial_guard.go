@@ -47,6 +47,13 @@ type dialGuard struct {
 // every address but a cloud metadata one.
 func notMetadata(ip net.IP) bool { return !sourcehooks.MetadataIP(ip) }
 
+// notMetadataNorThisMachine is the record guard's rule: the network guard's,
+// but not the machine gohort runs on (loopback), which only an
+// administrator's page reaches.
+func notMetadataNorThisMachine(ip net.IP) bool {
+	return notMetadata(ip) && !sourcehooks.ThisMachineIP(ip)
+}
+
 func (g *dialGuard) permits(ip net.IP) bool {
 	if g.allowed != nil {
 		return g.allowed(ip)

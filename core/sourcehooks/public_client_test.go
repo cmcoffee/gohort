@@ -4,6 +4,7 @@ package sourcehooks
 // resolves inward, or a public page that redirects inward, is refused.
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -102,7 +103,7 @@ func TestARequestGohortSendsCarriesNoForwardingHeaders(t *testing.T) {
 		}
 	}
 	// Each client this package makes strips them, whichever dial rule it has.
-	for name, c := range map[string]*http.Client{"public": NewPublicHTTPClient(), "fetch": FetchHTTPClient(false)} {
+	for name, c := range map[string]*http.Client{"public": NewPublicHTTPClient(), "fetch": FetchHTTPClient(WithNetworkReach(context.Background())), "admin": FetchHTTPClient(WithThisMachineReach(context.Background()))} {
 		if _, ok := c.Transport.(stripForwarding); !ok || BaseTransport(c.Transport) == nil {
 			t.Errorf("%s client does not strip: %T", name, c.Transport)
 		}

@@ -1261,7 +1261,7 @@ func (h *SandboxHook) relayGit(conn net.Conn, req *http.Request) {
 			Log("[hook/relay] git %s %s", req.Method, rawURL)
 			// fetch_url's reach, checked on the address dialled, redirects
 			// included (sourcehooks.FetchHTTPClient).
-			resp, rerr = sourcehooks.FetchHTTPClient(h.publicOnly()).Do(out)
+			resp, rerr = sourcehooks.FetchHTTPClient(h.Sess.FetchContext()).Do(out)
 		}
 		if rerr != nil {
 			cancel()
@@ -1283,16 +1283,14 @@ func (h *SandboxHook) relayGit(conn net.Conn, req *http.Request) {
 
 // relayDial opens a tunnel's connection, and relayConnectPorts are the ports
 // a tunnel may reach. Variables so a test can aim a tunnel at a server of its
-// own; anywhere else, fetch_url's reach (a ctx marked WithNetworkReach adds
-// this network, never a metadata address; checked on the address dialled)
-// and https's port only. A tunnel is raw TCP that gohort cannot read, so it
+// own; anywhere else, fetch_url's reach (sourcehooks.FetchDialer: a ctx
+// marked WithNetworkReach adds this network, WithThisMachineReach the machine
+// gohort runs on too, never a metadata address; checked on the address
+// dialled) and https's port only. A tunnel is raw TCP that gohort cannot read, so it
 // carries HTTPS and nothing else: not ssh, not mail, not a database.
 var (
 	relayDial = func(ctx context.Context, addr string) (net.Conn, error) {
-		if sourcehooks.NetworkReachIn(ctx) {
-			return sourcehooks.NetworkDialer().DialContext(ctx, "tcp", addr)
-		}
-		return sourcehooks.PublicDialer().DialContext(ctx, "tcp", addr)
+		return sourcehooks.FetchDialer(ctx).DialContext(ctx, "tcp", addr)
 	}
 	relayConnectPorts = map[string]bool{"443": true}
 )
@@ -1360,9 +1358,7 @@ func (h *SandboxHook) relayConnect(conn net.Conn, br *bufio.Reader, req *http.Re
 	ctx, cancel := context.WithTimeout(baseCtx, relayTunnelMax)
 	defer cancel()
 	dialCtx, dialCancel := context.WithTimeout(ctx, 30*time.Second)
-	if !h.publicOnly() {
-		dialCtx = sourcehooks.WithNetworkReach(dialCtx)
-	}
+	dialCtx = h.Sess.withFetchReach(dialCtx)
 	up, err := relayDial(dialCtx, req.Host)
 	dialCancel()
 	if err != nil {
@@ -1456,7 +1452,7 @@ func (h *SandboxHook) relayPlain(conn net.Conn, req *http.Request) {
 		return
 	}
 	out.Body, out.ContentLength, out.TransferEncoding = io.NopCloser(bytes.NewReader(body)), int64(len(body)), nil
-	client := sourcehooks.FetchHTTPClient(h.publicOnly())
+	client := sourcehooks.FetchHTTPClient(h.Sess.FetchContext())
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(out)
 	if err != nil {
@@ -1825,7 +1821,7 @@ func (h *SandboxHook) handleFetch(conn net.Conn, params map[string]interface{}) 
 	// until the script-side socket times out.
 	// The address actually dialled is checked too (the host check above
 	// reads the URL only): fetch_url's reach, redirects included.
-	client := sourcehooks.FetchHTTPClient(h.publicOnly())
+	client := sourcehooks.FetchHTTPClient(h.Sess.FetchContext())
 	Log("[hook/fetch] start %s %s (timeout=%s)", method, url, timeout)
 	callStart := time.Now()
 	resp, err := client.Do(req)
