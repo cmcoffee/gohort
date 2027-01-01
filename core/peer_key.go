@@ -701,11 +701,17 @@ func peerNoteAuthFailure(r *http.Request) {
 		// Sweep expired entries while we hold the lock. Bounded work, and it
 		// keeps the map proportional to ACTIVE sources rather than to every
 		// source that has ever failed.
-		if len(peerAuthFails) >= peerAuthFailSources {
+		if w == nil && len(peerAuthFails) >= peerAuthFailSources {
 			for k, old := range peerAuthFails {
 				if time.Since(old.start) >= peerAuthFailWindow {
 					delete(peerAuthFails, k)
 				}
+			}
+			if len(peerAuthFails) >= peerAuthFailSources {
+				// Still full: every tracked source is live. Not recorded
+				// rather than grown past the cap, which is the exhaustion
+				// the cap exists to prevent; the request has already failed.
+				return
 			}
 		}
 		w = &peerFailWindow{start: time.Now()}

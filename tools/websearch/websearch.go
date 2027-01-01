@@ -731,7 +731,7 @@ func cachePathForURL(workspaceDir, target, mime string) (string, string, error) 
 		// First-time call for this dir: ResolveWorkspacePath rejects
 		// paths whose parent doesn't exist yet. Create the dir and
 		// retry without symlink validation since we control the path.
-		if err := os.MkdirAll(filepath.Join(workspaceDir, ".fetch_cache"), 0755); err != nil {
+		if err := safefile.MkdirAllIn(workspaceDir, ".fetch_cache", 0755); err != nil {
 			return "", "", err
 		}
 		abs, err = ResolveWorkspacePath(workspaceDir, rel)

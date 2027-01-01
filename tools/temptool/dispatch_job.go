@@ -126,12 +126,12 @@ func fetchJobFile(sess *ToolSession, tt *TempTool, fileURL, rel string) (int64, 
 	if _, err := EnsureSessionWorkspace(sess); err != nil {
 		return 0, fmt.Errorf("no workspace to save it in: %w", err)
 	}
-	// save_to writes the file but not the folder it goes in.
-	dir, err := ResolveWorkspacePath(sess.WorkspaceDir, filepath.Dir(rel))
-	if err != nil {
+	// save_to writes the file but not the folder it goes in, made through
+	// the workspace as a root so a folder swapped for a link leads nowhere.
+	if _, err := ResolveWorkspacePath(sess.WorkspaceDir, filepath.Dir(rel)); err != nil {
 		return 0, err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := safefile.MkdirAllIn(sess.WorkspaceDir, filepath.Dir(rel), 0o755); err != nil {
 		return 0, err
 	}
 	if onCredentialHost(sess, tt.Credential, fileURL) {

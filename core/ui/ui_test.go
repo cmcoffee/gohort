@@ -70,3 +70,22 @@ func TestAMarkedViewerGetsTheStaticCutFade(t *testing.T) {
 		t.Error("the static cut still fades text, cut or not")
 	}
 }
+
+// The page shell writes its theme and style names as HTML attribute values,
+// escaped: they were written with %q, a Go quoting a quote in the value would
+// have ended the attribute through. Only checked names reach it today; the
+// escape keeps that from being the only thing in the way.
+func TestThePageShellEscapesItsThemeNames(t *testing.T) {
+	var b strings.Builder
+	if err := renderPage(&b, []byte(`{}`), `ink" onload="x`, "modern", "", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if out := b.String(); strings.Contains(out, `" onload="x`) || !strings.Contains(out, `data-theme="ink&quot; onload=&quot;x"`) {
+		t.Errorf("the theme name was not escaped: %s", out[:200])
+	}
+	b.Reset()
+	renderPage(&b, []byte(`{}`), "indigo", "modern", "", "t")
+	if !strings.Contains(b.String(), `data-theme="indigo" data-style="modern"`) {
+		t.Error("an ordinary theme name is not written as it was")
+	}
+}

@@ -20,6 +20,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/media"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 // maxAttachmentBytes caps a single attachment to keep payloads sane.
@@ -82,7 +83,10 @@ func (t *AttachFileTool) RunWithSession(args map[string]any, sess *ToolSession) 
 		return "", fmt.Errorf("file too large: %d bytes (cap %d)", info.Size(), maxAttachmentBytes)
 	}
 
-	data, err := os.ReadFile(abs)
+	// Read through the workspace as a root: a script running there could
+	// swap a folder on the path for a link after ResolveWorkspacePath
+	// looked, and os.ReadFile would follow it out.
+	data, err := safefile.ReadFileInLimit(sess.WorkspaceDir, rel, maxAttachmentBytes)
 	if err != nil {
 		return "", fmt.Errorf("read %q: %w", rel, err)
 	}

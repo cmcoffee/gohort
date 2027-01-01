@@ -29,6 +29,7 @@ import (
 	"github.com/cmcoffee/gohort/core/appassets"
 	"github.com/cmcoffee/gohort/core/filenotes"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 // recordWriteMu holds one read-modify-write of a record at a time: a file
@@ -409,13 +410,15 @@ func keepActionFiles(owner, user string, udb Database, spec AppSpec, files []act
 		udb.Set(tbl, id, rec)
 		kept++
 		if handed(ws, abs) {
-			moved = append(moved, abs)
+			moved = append(moved, file)
 		}
 	}
 	// What an agent handed the script is moved onto the record, not copied:
 	// the copy would sit in the folder until it is cleared.
-	for _, abs := range moved {
-		os.Remove(abs)
+	// Through the workspace as a root: a folder on the way swapped for a
+	// link would otherwise have this delete wherever it led.
+	for _, rel := range moved {
+		safefile.RemoveIn(ws, rel)
 	}
 	if kept > 0 {
 		noteChange(recordsChangeKey(owner, spec.Slug, user))

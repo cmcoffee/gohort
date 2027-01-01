@@ -348,14 +348,14 @@ func renderPage(w io.Writer, pageJSON []byte, theme, style, extraHead, title str
 		fade = ` data-cut-fade="static"`
 	}
 	fmt.Fprintf(w, `<!doctype html>
-<html lang="en" data-theme=%q data-style=%q%s>
+<html lang="en" data-theme="%s" data-style="%s"%s>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 %s<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,%s">
 %s<title>%s</title>
 <link rel="stylesheet" href="/_ui/ui.css">
-%s</head>`, theme, style, fade, ThemeFirstPaintHead(theme), webui.FaviconSVG, AppHead(theme), htmlEscape(title), extraHead)
+%s</head>`, htmlEscape(theme), htmlEscape(style), fade, ThemeFirstPaintHead(theme), webui.FaviconSVG, AppHead(theme), htmlEscape(title), extraHead)
 	fmt.Fprintf(w, `
 <body>
 <div id="ui-root"></div>

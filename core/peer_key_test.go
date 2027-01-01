@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"fmt"
 	"github.com/cmcoffee/snugforge/kvlite"
 	"net/http"
 	"net/http/httptest"
@@ -628,5 +629,33 @@ func TestPeerRateLimitStopsARunawayPeer(t *testing.T) {
 	}
 	if peerRateAllow(pk) {
 		t.Error("the 4th call was allowed under a ceiling of 3")
+	}
+}
+
+// The failure map is held to its cap: full of live sources, a new one is not
+// recorded rather than added, since a failed key check from a fresh address
+// each time is exactly how the map would otherwise grow without end. A source
+// already tracked still counts.
+func TestTheFailureMapStaysWithinItsCap(t *testing.T) {
+	peerAuthFailMu.Lock()
+	saved := peerAuthFails
+	peerAuthFails = map[string]*peerFailWindow{}
+	for i := 0; i < peerAuthFailSources; i++ {
+		peerAuthFails[fmt.Sprintf("src-%d", i)] = &peerFailWindow{start: time.Now(), n: 1}
+	}
+	peerAuthFails["198.51.100.20"] = &peerFailWindow{start: time.Now(), n: 1}
+	peerAuthFailMu.Unlock()
+	t.Cleanup(func() { peerAuthFailMu.Lock(); peerAuthFails = saved; peerAuthFailMu.Unlock() })
+
+	peerNoteAuthFailure(throttleReq("198.51.100.99:5555", "x"))
+	peerNoteAuthFailure(throttleReq("198.51.100.20:5555", "x"))
+	peerAuthFailMu.Lock()
+	n, fresh, known := len(peerAuthFails), peerAuthFails["198.51.100.99"], peerAuthFails["198.51.100.20"]
+	peerAuthFailMu.Unlock()
+	if n != peerAuthFailSources+1 || fresh != nil {
+		t.Errorf("a new source was added to a full map: %d tracked", n)
+	}
+	if known == nil || known.n != 2 {
+		t.Errorf("a source already tracked stopped counting: %+v", known)
 	}
 }
