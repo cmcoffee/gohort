@@ -2166,7 +2166,7 @@ func holdLoginNext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: loginNextCookie, Value: url.QueryEscape(next), Path: "/",
-		MaxAge: 600, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil})
+		MaxAge: 600, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: requestIsHTTPS(r)})
 }
 
 // takeLoginNext is where a completed sign-in goes: the held ?next, once, or
@@ -2177,7 +2177,7 @@ func takeLoginNext(w http.ResponseWriter, r *http.Request) string {
 		return "/"
 	}
 	http.SetCookie(w, &http.Cookie{Name: loginNextCookie, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil})
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: requestIsHTTPS(r)})
 	raw, _ := url.QueryUnescape(c.Value)
 	if next := loginNextPath(raw); next != "" {
 		return next
@@ -2324,11 +2324,15 @@ func LogoutHandler(db Database) http.HandlerFunc {
 				RecordActivity(r, activity.SignOut, username, "signed out")
 			}
 		}
+		// Cleared with the attributes it was set with (setSessionCookie),
+		// as every cleared cookie here is.
 		http.SetCookie(w, &http.Cookie{
 			Name:     auth_cookie_name,
 			Value:    "",
 			Path:     "/",
 			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			Secure:   requestIsHTTPS(r),
 			MaxAge:   -1,
 		})
 		http.Redirect(w, r, "/login", http.StatusFound)

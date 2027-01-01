@@ -1416,3 +1416,44 @@ func TestSiteBaseTakesOnlyAPlainHost(t *testing.T) {
 		t.Errorf("with an External URL set the request's Host still counted: %q, %v", got, err)
 	}
 }
+
+// A cookie is cleared with the attributes it was set with, and behind a
+// TLS-terminating proxy that says so, set and cleared Secure: the login's
+// return cookie went by r.TLS alone, and logout cleared the session cookie
+// with neither Secure nor SameSite.
+func TestCookiesAreClearedAsTheyWereSet(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	AuthSetUser(db, "lou@example.test", "pass-word-1", false)
+	proxied := func(method, target string) *http.Request {
+		r := httptest.NewRequest(method, target, nil)
+		r.RemoteAddr = "127.0.0.1:5000"
+		r.Header.Set("X-Forwarded-Proto", "https")
+		return r
+	}
+	check := func(what string, w *httptest.ResponseRecorder, name string) {
+		t.Helper()
+		for _, c := range w.Result().Cookies() {
+			if c.Name == name {
+				if !c.Secure || c.SameSite != http.SameSiteLaxMode || !c.HttpOnly {
+					t.Errorf("%s: %+v", what, c)
+				}
+				return
+			}
+		}
+		t.Errorf("%s: no %s cookie", what, name)
+	}
+	r := proxied(http.MethodPost, "http://gohort.test/logout")
+	r.AddCookie(&http.Cookie{Name: auth_cookie_name, Value: AuthCreateSession(db, "lou@example.test")})
+	w := httptest.NewRecorder()
+	LogoutHandler(db)(w, r)
+	check("logout", w, auth_cookie_name)
+
+	w = httptest.NewRecorder()
+	holdLoginNext(w, proxied(http.MethodGet, "http://gohort.test/login?next=/chat"))
+	check("holding where to go after login", w, loginNextCookie)
+	r = proxied(http.MethodGet, "http://gohort.test/")
+	r.AddCookie(&http.Cookie{Name: loginNextCookie, Value: "%2Fchat"})
+	w = httptest.NewRecorder()
+	takeLoginNext(w, r)
+	check("taking it", w, loginNextCookie)
+}

@@ -912,7 +912,8 @@ func (d dashboardHost) handleRoot(w http.ResponseWriter, r *http.Request) {
 	// Signed in partway through signing the desktop app in from this
 	// browser: back to finish it (handleDesktopSigninPage).
 	if c, err := r.Cookie(desktopSigninCookie); err == nil && user != "" && c.Value != "" {
-		http.SetCookie(w, &http.Cookie{Name: desktopSigninCookie, Path: "/", MaxAge: -1})
+		http.SetCookie(w, &http.Cookie{Name: desktopSigninCookie, Path: "/", HttpOnly: true,
+			SameSite: http.SameSiteLaxMode, Secure: requestIsHTTPS(r), MaxAge: -1})
 		http.Redirect(w, r, "/desktop/signin?code="+url.QueryEscape(c.Value), http.StatusFound)
 		return
 	}

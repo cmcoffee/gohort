@@ -25,6 +25,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appadmin"
 	"github.com/cmcoffee/gohort/core/appdraft"
+	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/gohort/tools/appscript"
 )
 
@@ -329,7 +330,7 @@ func (T *CustomApps) handlePreviewStart(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: previewCookie, Value: tok, Path: T.WebPath() + "/" + slug + "/",
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil})
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: previewHTTPS(r)})
 	http.Redirect(w, r, T.WebPath()+"/"+slug+"/", http.StatusFound)
 }
 
@@ -337,7 +338,7 @@ func (T *CustomApps) handlePreviewStart(w http.ResponseWriter, r *http.Request, 
 // preview itself goes on, for the next time it is opened.
 func (T *CustomApps) handlePreviewStop(w http.ResponseWriter, r *http.Request, slug string) {
 	http.SetCookie(w, &http.Cookie{Name: previewCookie, Value: "", Path: T.WebPath() + "/" + slug + "/", MaxAge: -1,
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil})
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: previewHTTPS(r)})
 	http.Redirect(w, r, T.WebPath()+"/"+slug+"/", http.StatusFound)
 }
 
@@ -349,4 +350,12 @@ func (T *CustomApps) previewBanner(p appPreview) (label, url string) {
 		label = "Your working copy, on a copy of your records: show the installed app"
 	}
 	return label, T.WebPath() + "/" + p.Spec.Slug + "/_preview/stop"
+}
+
+// previewHTTPS is whether the browser's connection is HTTPS, which decides
+// the preview cookie's Secure flag as the session cookie's is decided: a
+// TLS-terminating proxy that says so counts too. r.TLS alone set the cookie
+// without Secure behind such a proxy.
+func previewHTTPS(r *http.Request) bool {
+	return TLSEnabled() || r.TLS != nil || netgate.ForwardedHTTPS(r)
 }
