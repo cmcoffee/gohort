@@ -17,6 +17,8 @@ A collection is a set of documents your agents search when they answer: manuals,
 
 On the collection's page, **Upload** files (PDF, Word, text and more), use **Paste text...** for a note, or add web pages under **From the web**.
 
+**Research & add** has an agent look a topic up on the web and adds its write-up, with its sources, as a document. **Audit**, beside Documents, checks the oldest documents against the web and reports what has changed. Each takes a while: the page shows how far it has got, **Stop** ends it, and it keeps going if you leave the page. Come back to see how it went, or find it under **Live**.
+
 ## Attach it to an agent later
 
 Open the agent's chat and choose **Configure › Knowledge**.

@@ -29,6 +29,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -346,6 +347,10 @@ func (T *OrchestrateApp) registerCollectionRoutes() {
 	T.HandleFunc("/api/collections/{id}/autofill", jsonapi.Post(T.DB, T.collectionAutofill))
 	T.HandleFunc("/api/collections/{id}/research", jsonapi.Post(T.DB, T.collectionResearch))
 	T.HandleFunc("/api/collections/{id}/audit", jsonapi.Post(T.DB, T.collectionAudit))
+	T.HandleFunc("/api/collections/{id}/research/progress", jsonapi.Get(T.DB, T.collectionResearchProgress))
+	T.HandleFunc("/api/collections/{id}/research/stop", jsonapi.Post(T.DB, T.collectionResearchStop))
+	T.HandleFunc("/api/collections/{id}/audit/progress", jsonapi.Get(T.DB, T.collectionAuditProgress))
+	T.HandleFunc("/api/collections/{id}/audit/stop", jsonapi.Post(T.DB, T.collectionAuditStop))
 	// ✨ Get assistance with the description: the shared assist window's
 	// conversation, behind the collection's gate (collection_assist.go).
 	T.HandleFunc("/api/collections/{id}/assist", T.signedIn(func(w http.ResponseWriter, r *http.Request, user string, udb Database) {
@@ -715,12 +720,14 @@ type collectionResearchBody struct {
 	Topics []string `json:"topics"`
 }
 
-// collectionResearch runs the seed-research agent on one or more topics —
-// web search + source fetch + cited synthesis — and ingests each synthesized,
-// cited report into the collection as a document. Distinct from autofill (which
-// ingests RAW source pages): this stores distilled, cited findings, the higher-
-// quality material for a knowledge base. Synchronous (research is an agent loop
-// of tens of seconds per topic); the caller shows a spinner.
+// collectionResearch runs the seed-research agent on one or more topics
+// (web search + source fetch + cited synthesis) and ingests each synthesized,
+// cited report into the collection as a document. Distinct from autofill
+// (which ingests RAW source pages): this stores distilled, cited findings, the
+// higher-quality material for a knowledge base. Each topic is an agent loop of
+// tens of seconds to minutes, so it runs on the collection's run list
+// (curations), past the page: the page watches /research/progress, rejoins a
+// run going when it opens, and stops one with /research/stop.
 func (T *OrchestrateApp) collectionResearch(call *jsonapi.Call, body *collectionResearchBody) (any, error) {
 	if body == nil {
 		body = &collectionResearchBody{}
@@ -729,7 +736,7 @@ func (T *OrchestrateApp) collectionResearch(call *jsonapi.Call, body *collection
 	if cerr != nil {
 		return nil, cerr
 	}
-	r, user := call.R, call.User
+	user := call.User
 	topics := normalizeQueries(append(body.Topics, body.Topic))
 	if len(topics) == 0 {
 		return nil, jsonapi.BadRequest("a topic is required")
@@ -738,25 +745,81 @@ func (T *OrchestrateApp) collectionResearch(call *jsonapi.Call, body *collection
 	if len(topics) > 5 {
 		topics = topics[:5]
 	}
-
 	chunkDB := T.collectionDB(c)
+	before, _ := collectionStats(VectorDB, c.ID)
+	count := func() int { n, _ := collectionStats(VectorDB, c.ID); return n }
+	_, started := curations.start(researchKey(c.ID), c, "Researching", before, count, func(ctx context.Context, note func(string)) (string, error) {
+		return T.researchTopics(ctx, c, user, chunkDB, topics, note)
+	})
+	if !started {
+		return map[string]any{"running": true, "message": "Already researching for this collection"}, nil
+	}
+	return map[string]any{"running": true}, nil
+}
+
+// collectionResearchRun is one run of the seed-research agent for a research
+// or an audit run: a test stands in for the agent here.
+var collectionResearchRun = func(T *OrchestrateApp, ctx context.Context, user, prompt string) (string, error) {
+	return T.RunAgentSync(ctx, user, user, "seed-research", prompt)
+}
+
+func researchKey(id string) string { return "research:" + id }
+func auditKey(id string) string    { return "audit:" + id }
+
+// researchTopics is a research run's work: each topic researched and its
+// write-up added, in order, until the run is stopped. Stop is read as each
+// run comes back: one asked for while a write-up is stored starts the next
+// run on an ended context, which comes back at once. What it says back is
+// only what the document count cannot: the topics that came back empty.
+func (T *OrchestrateApp) researchTopics(ctx context.Context, c Collection, user string, chunkDB Database, topics []string, note func(string)) (string, error) {
 	ingested := 0
 	var failures []string
-	for _, topic := range topics {
-		report, err := T.RunAgentSync(r.Context(), user, user, "seed-research", topic)
+	for i, topic := range topics {
+		note(fmt.Sprintf("%d of %d: %s", i+1, len(topics), textutil.Clip(topic, 80)))
+		report, err := collectionResearchRun(T, ctx, user, topic)
+		if ctx.Err() != nil {
+			break
+		}
 		if err != nil || strings.TrimSpace(report) == "" {
 			Log("[orchestrate.collections] research %q for collection %q failed: %v", topic, c.Name, err)
 			failures = append(failures, topic)
 			continue
 		}
 		reportID := fmt.Sprintf("research-%s-%d", c.ID, time.Now().UnixNano())
-		IngestReportTitled(r.Context(), chunkDB, collectionSource(c.ID), reportID, topic, report, "research")
+		// Stored whole even when Stop comes meanwhile: half a document is
+		// worse than one more. Stop takes effect at the next topic.
+		IngestReportTitled(context.WithoutCancel(ctx), chunkDB, collectionSource(c.ID), reportID, topic, report, "research")
 		ingested++
 	}
-	return map[string]any{
-		"ingested": ingested,
-		"failed":   failures,
-	}, nil
+	if ingested == 0 && len(failures) > 0 && ctx.Err() == nil {
+		return "", fmt.Errorf("research produced nothing to add: try a more specific topic")
+	}
+	if len(failures) > 0 {
+		return "Nothing came back for: " + strings.Join(failures, ", ") + ".", nil
+	}
+	return "", nil
+}
+
+func (T *OrchestrateApp) collectionResearchProgress(call *jsonapi.Call) (any, error) {
+	c, err := T.collectionAt(call, "research")
+	if err != nil {
+		return nil, err
+	}
+	if run, ok := curations.get(researchKey(c.ID)); ok {
+		return run.status(), nil
+	}
+	return map[string]any{}, nil
+}
+
+func (T *OrchestrateApp) collectionResearchStop(call *jsonapi.Call, _ struct{}) (any, error) {
+	c, err := T.collectionAt(call, "research")
+	if err != nil {
+		return nil, err
+	}
+	if run, ok := curations.get(researchKey(c.ID)); ok {
+		run.stop()
+	}
+	return map[string]any{"ok": true}, nil
 }
 
 // collectionAuditCap bounds how many documents one audit click checks. Each
@@ -764,33 +827,34 @@ func (T *OrchestrateApp) collectionResearch(call *jsonapi.Call, body *collection
 // and audit the OLDEST documents first — the ones most likely to be stale.
 const collectionAuditCap = 6
 
+// auditReports is each collection's latest audit report, written as each
+// document is checked, so a stopped audit keeps what it found. Read with the
+// run's outcome (collectionAuditProgress), and gone when the run is.
+var auditReports sync.Map // collection id -> string
+
 // collectionAudit checks a collection for staleness: it walks the
 // collection's documents (oldest first), dispatches the seed-research agent over
-// each one's topic to find what has changed since it was ingested, and returns a
+// each one's topic to find what has changed since it was ingested, and builds a
 // per-document markdown report with cited findings — the read-side counterpart to
 // "Research & add". Bounded by collectionAuditCap per click so one button press
-// can't fan out into an unbounded (and expensive) run. Synchronous; the caller
-// shows a spinner. Symmetric with the guide Audit, but per-document because a
-// collection is a bag of documents, not one narrative.
+// can't fan out into an unbounded (and expensive) run. Runs on the
+// collection's run list past the page, as research does: /audit/progress
+// carries the report once it ends. Symmetric with the guide Audit, but
+// per-document because a collection is a bag of documents, not one narrative.
 func (T *OrchestrateApp) collectionAudit(call *jsonapi.Call, _ struct{}) (any, error) {
 	c, cerr := T.collectionAt(call, "audit")
 	if cerr != nil {
 		return nil, cerr
 	}
-	r, user := call.R, call.User
+	user := call.User
 	// Enumerate documents (group chunks by reportID), capturing the topic Title
 	// and the most-recent ingest date per doc.
-	type doc struct {
-		reportID string
-		title    string
-		latest   string
-	}
-	docs := map[string]*doc{}
+	docs := map[string]*auditDoc{}
 	source := collectionSource(c.ID)
 	for _, ch := range ChunksWhere(T.collectionDB(c), func(x EmbeddedChunk) bool { return x.Source == source }) {
 		d, ok := docs[ch.ReportID]
 		if !ok {
-			d = &doc{reportID: ch.ReportID}
+			d = &auditDoc{reportID: ch.ReportID}
 			docs[ch.ReportID] = d
 		}
 		if ch.Title != "" {
@@ -804,9 +868,9 @@ func (T *OrchestrateApp) collectionAudit(call *jsonapi.Call, _ struct{}) (any, e
 	}
 	total := len(docs)
 	if total == 0 {
-		return map[string]string{"report": "_This collection has no documents yet: nothing to audit._"}, nil
+		return map[string]any{"running": false, "message": "This collection has no documents yet: nothing to audit."}, nil
 	}
-	ordered := make([]*doc, 0, total)
+	ordered := make([]*auditDoc, 0, total)
 	for _, d := range docs {
 		ordered = append(ordered, d)
 	}
@@ -816,7 +880,27 @@ func (T *OrchestrateApp) collectionAudit(call *jsonapi.Call, _ struct{}) (any, e
 	if len(checked) > collectionAuditCap {
 		checked = checked[:collectionAuditCap]
 	}
+	_, started := curations.start(auditKey(c.ID), c, "Auditing", 0, nil, func(ctx context.Context, note func(string)) (string, error) {
+		return T.auditDocs(ctx, c, user, checked, total, note)
+	})
+	if !started {
+		return map[string]any{"running": true, "message": "Already auditing this collection"}, nil
+	}
+	return map[string]any{"running": true}, nil
+}
 
+// auditDoc is one document an audit checks.
+type auditDoc struct {
+	reportID string
+	title    string
+	latest   string
+}
+
+// auditDocs is an audit run's work: each document checked in turn, the
+// report kept up to date in auditReports as it goes, until the run is
+// stopped. Stop is read as each check comes back: one asked for between
+// checks starts the next on an ended context, which comes back at once.
+func (T *OrchestrateApp) auditDocs(ctx context.Context, c Collection, user string, checked []*auditDoc, total int, note func(string)) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Collection audit: %s\n\n", c.Name)
 	if total > len(checked) {
@@ -824,8 +908,11 @@ func (T *OrchestrateApp) collectionAudit(call *jsonapi.Call, _ struct{}) (any, e
 	} else {
 		fmt.Fprintf(&b, "_Checked all %d document(s) for currency as of today._\n\n", total)
 	}
-	for _, d := range checked {
+	auditReports.Store(c.ID, b.String())
+	done, failed := 0, 0
+	for i, d := range checked {
 		title := firstNonEmptyStr(d.title, "Untitled document")
+		note(fmt.Sprintf("%d of %d: %s", i+1, len(checked), textutil.Clip(title, 80)))
 		sample := FetchCollectionDoc(CollectionsDB(), user, []string{c.ID}, d.reportID, 2000)
 		dateClause := ""
 		if d.latest != "" {
@@ -837,19 +924,62 @@ func (T *OrchestrateApp) collectionAudit(call *jsonapi.Call, _ struct{}) (any, e
 			"- Keep as-is, update, or replace?\n" +
 			"If it is still fully current, say so in one line.\n\n" +
 			"DOCUMENT TITLE: " + title + "\n\nDOCUMENT CONTENT:\n" + sample
+		verdict, err := collectionResearchRun(T, ctx, user, prompt)
+		if ctx.Err() != nil {
+			fmt.Fprintf(&b, "_Stopped: the %d document(s) from this point were not checked._\n", len(checked)-i)
+			break
+		}
 		fmt.Fprintf(&b, "## %s\n\n", title)
 		if d.latest != "" {
 			fmt.Fprintf(&b, "_ingested %s_\n\n", d.latest)
 		}
-		verdict, err := T.RunAgentSync(r.Context(), user, user, "seed-research", prompt)
 		if err != nil || strings.TrimSpace(verdict) == "" {
 			Log("[orchestrate.collections] audit of %q in %q failed: %v", title, c.Name, err)
 			b.WriteString("_Audit failed for this document: try again._\n\n")
-			continue
+			failed++
+		} else {
+			b.WriteString(strings.TrimSpace(verdict) + "\n\n")
+			done++
 		}
-		b.WriteString(strings.TrimSpace(verdict) + "\n\n")
+		auditReports.Store(c.ID, b.String())
 	}
-	return map[string]string{"report": b.String()}, nil
+	auditReports.Store(c.ID, b.String())
+	out := fmt.Sprintf("Checked %d of %d document(s).", done, len(checked))
+	if failed > 0 {
+		out += fmt.Sprintf(" %d could not be checked.", failed)
+	}
+	return out, nil
+}
+
+// collectionAuditProgress is the audit run's status, with its report once it
+// has ended.
+func (T *OrchestrateApp) collectionAuditProgress(call *jsonapi.Call) (any, error) {
+	c, err := T.collectionAt(call, "audit")
+	if err != nil {
+		return nil, err
+	}
+	run, ok := curations.get(auditKey(c.ID))
+	if !ok {
+		return map[string]any{}, nil
+	}
+	st := run.status()
+	if _, ended := st["outcome"]; ended {
+		if rep, _ := auditReports.Load(c.ID); rep != nil && rep.(string) != "" {
+			st["report"] = rep.(string)
+		}
+	}
+	return st, nil
+}
+
+func (T *OrchestrateApp) collectionAuditStop(call *jsonapi.Call, _ struct{}) (any, error) {
+	c, err := T.collectionAt(call, "audit")
+	if err != nil {
+		return nil, err
+	}
+	if run, ok := curations.get(auditKey(c.ID)); ok {
+		run.stop()
+	}
+	return map[string]any{"ok": true}, nil
 }
 
 // documentUploadBodyBytes is how large a document upload's request may be. The

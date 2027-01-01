@@ -1,12 +1,14 @@
 package orchestrate
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/snugforge/kvlite"
@@ -599,5 +601,202 @@ func TestAnAgentChangesTheDeploymentsCollectionOnlyOnAProvedRun(t *testing.T) {
 	}
 	if c, _ := loadCollection(UserDB(CollectionsDB(), "root"), "root", "dk"); c.Name != "Renamed" {
 		t.Errorf("the proved rename did not land: %q", c.Name)
+	}
+}
+
+// jobFixture is vetFixture's collection with the run list to itself and the
+// research agent stood in for by research.
+func jobFixture(t *testing.T, research func(ctx context.Context, prompt string) (string, error)) *vetFix {
+	t.Helper()
+	f := vetFixture(t, nil)
+	curations.mu.Lock()
+	prevRuns := curations.runs
+	curations.runs = map[string]*curateRun{}
+	curations.mu.Unlock()
+	prev := collectionResearchRun
+	collectionResearchRun = func(_ *OrchestrateApp, ctx context.Context, _, prompt string) (string, error) {
+		return research(ctx, prompt)
+	}
+	t.Cleanup(func() {
+		curations.mu.Lock()
+		running := curations.runs
+		curations.runs = prevRuns
+		curations.mu.Unlock()
+		for _, run := range running {
+			run.cancel()
+			<-run.done
+		}
+		collectionResearchRun = prev
+		auditReports.Delete(f.c.ID)
+	})
+	return f
+}
+
+// waitJob reads a run's status until it ends, or fails the test.
+func waitJob(t *testing.T, progress func() map[string]any) map[string]any {
+	t.Helper()
+	for i := 0; i < 1000; i++ {
+		if m := progress(); m["outcome"] != nil {
+			return m
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("the run did not end")
+	return nil
+}
+
+// Research runs past the page: the click returns at once, the page reads how
+// far it has got (which topic, what has been added, how long), a second click
+// joins the run going rather than starting another, and the outcome stays for
+// a page that comes back after it ended.
+func TestResearchRunsPastThePageAndSaysHowFar(t *testing.T) {
+	release := make(chan struct{})
+	f := jobFixture(t, func(ctx context.Context, prompt string) (string, error) {
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+		return "## Agent join\n\nThe agent joins on port 9345 [1].\n\n[1] https://docs.example/join", nil
+	})
+	progress := func() map[string]any {
+		out, err := f.T.collectionResearchProgress(f.call(http.MethodGet, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(map[string]any)
+	}
+	if m := progress(); len(m) != 0 {
+		t.Fatalf("nothing has run yet: %v", m)
+	}
+	before := len(f.docs())
+	out, err := f.T.collectionResearch(f.call(http.MethodPost, ""), &collectionResearchBody{Topic: "agent join"})
+	if err != nil || out.(map[string]any)["running"] != true {
+		t.Fatalf("start: %v %v", out, err)
+	}
+	var line string
+	for i := 0; i < 200 && !strings.Contains(line, "1 of 1: agent join"); i++ {
+		line, _ = progress()["progress"].(string)
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !strings.HasPrefix(line, "Researching - 1 of 1: agent join - 0 documents added - ") {
+		t.Errorf("progress: %q", line)
+	}
+	again, _ := f.T.collectionResearch(f.call(http.MethodPost, ""), &collectionResearchBody{Topic: "another"})
+	if m := again.(map[string]any); m["running"] != true || !strings.Contains(m["message"].(string), "Already researching") {
+		t.Errorf("a second click: %v", m)
+	}
+	close(release)
+	end := waitJob(t, progress)
+	if o := end["outcome"].(string); !strings.HasPrefix(o, "Done in ") || !strings.Contains(o, "1 document added") {
+		t.Errorf("outcome: %q", o)
+	}
+	if n := len(f.docs()); n != before+1 {
+		t.Errorf("documents %d, want %d", n, before+1)
+	}
+	if m := progress(); m["outcome"] == nil {
+		t.Errorf("a page arriving after the end is not told how it went: %v", m)
+	}
+}
+
+// Research that brings nothing back fails and says so; Stop ends a run at its
+// next topic, and the topics after it are not researched.
+func TestResearchStopsAndSaysWhenNothingCameBack(t *testing.T) {
+	f := jobFixture(t, func(ctx context.Context, prompt string) (string, error) { return "  ", nil })
+	progress := func() map[string]any {
+		out, _ := f.T.collectionResearchProgress(f.call(http.MethodGet, ""))
+		return out.(map[string]any)
+	}
+	f.T.collectionResearch(f.call(http.MethodPost, ""), &collectionResearchBody{Topic: "nothing here"})
+	if o := waitJob(t, progress)["outcome"].(string); !strings.HasPrefix(o, "Failed after ") || !strings.Contains(o, "research produced nothing to add") {
+		t.Errorf("empty research: %q", o)
+	}
+
+	calls := 0
+	started := make(chan struct{}, 4)
+	collectionResearchRun = func(_ *OrchestrateApp, ctx context.Context, _, _ string) (string, error) {
+		calls++
+		started <- struct{}{}
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	f.T.collectionResearch(f.call(http.MethodPost, ""), &collectionResearchBody{Topics: []string{"one", "two", "three"}})
+	<-started
+	if _, err := f.T.collectionResearchStop(f.call(http.MethodPost, ""), struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	if o := waitJob(t, progress)["outcome"].(string); !strings.HasPrefix(o, "Stopped after ") {
+		t.Errorf("stopped research: %q", o)
+	}
+	if calls != 1 {
+		t.Errorf("research went on after Stop: %d topics researched", calls)
+	}
+}
+
+// An audit runs past the page as research does, and its report comes with its
+// outcome, for the page that watched it end and for one that comes back;
+// stopped, it keeps what it had found and says what was not checked.
+func TestAnAuditRunsPastThePageAndKeepsItsReport(t *testing.T) {
+	f := jobFixture(t, func(ctx context.Context, prompt string) (string, error) {
+		if !strings.Contains(prompt, "DOCUMENT TITLE: Configuration reference") {
+			return "", nil
+		}
+		return "Still current.", nil
+	})
+	progress := func() map[string]any {
+		out, err := f.T.collectionAuditProgress(f.call(http.MethodGet, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(map[string]any)
+	}
+	out, err := f.T.collectionAudit(f.call(http.MethodPost, ""), struct{}{})
+	if err != nil || out.(map[string]any)["running"] != true {
+		t.Fatalf("start: %v %v", out, err)
+	}
+	end := waitJob(t, progress)
+	if o := end["outcome"].(string); !strings.HasPrefix(o, "Done in ") || !strings.Contains(o, "Checked 1 of 1 document(s).") {
+		t.Errorf("outcome: %q", o)
+	}
+	rep, _ := end["report"].(string)
+	if !strings.Contains(rep, "# Collection audit: Tool reference") || !strings.Contains(rep, "## Configuration reference") || !strings.Contains(rep, "Still current.") {
+		t.Errorf("report:\n%s", rep)
+	}
+
+	started := make(chan struct{}, 1)
+	collectionResearchRun = func(_ *OrchestrateApp, ctx context.Context, _, _ string) (string, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	f.T.collectionAudit(f.call(http.MethodPost, ""), struct{}{})
+	<-started
+	if m := progress(); m["report"] != nil || !strings.HasPrefix(m["progress"].(string), "Auditing - 1 of 1: Configuration reference - ") {
+		t.Errorf("a running audit: %v", m)
+	}
+	f.T.collectionAuditStop(f.call(http.MethodPost, ""), struct{}{})
+	end = waitJob(t, progress)
+	if o := end["outcome"].(string); !strings.HasPrefix(o, "Stopped after ") {
+		t.Errorf("stopped audit: %q", o)
+	}
+	if rep, _ := end["report"].(string); !strings.Contains(rep, "# Collection audit") || !strings.Contains(rep, "_Stopped: the 1 document(s) from this point were not checked._") {
+		t.Errorf("stopped report:\n%s", rep)
+	}
+}
+
+// A collection with nothing in it has nothing to audit, and says so without
+// starting a run.
+func TestAnEmptyCollectionIsNotAudited(t *testing.T) {
+	f := jobFixture(t, func(context.Context, string) (string, error) {
+		t.Error("an empty collection was audited")
+		return "", nil
+	})
+	f.c.ID = "col-empty"
+	saveCollection(f.store("alice"), Collection{ID: "col-empty", Name: "Empty", Owner: "alice"})
+	call := f.call(http.MethodPost, "")
+	call.R.SetPathValue("id", "col-empty")
+	out, err := f.T.collectionAudit(call, struct{}{})
+	if m := out.(map[string]any); err != nil || m["running"] != false || !strings.Contains(m["message"].(string), "no documents yet") {
+		t.Errorf("%v %v", out, err)
 	}
 }

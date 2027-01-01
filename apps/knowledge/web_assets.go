@@ -1002,79 +1002,115 @@ const documentsDetailAssets = `<style>
     setTimeout(function(){ inpT.focus(); }, 0);
   });
 
-  // Research a topic with the seed-research agent (web search, then a write-up with its sources)
-  // and ingest the distilled report into this collection. Higher-quality than
-  // a run of the plan (which ingests raw pages); slower (an agent loop per topic).
-  $('#docs-research').addEventListener('click', async function() {
+  // Research and Audit run on the server, past the page: a click starts one,
+  // the page reads how far it has got every two seconds, and Stop beside it
+  // ends it at its next step. A page opened while one runs rejoins it; one
+  // opened soon after it ended says how it went. Both are on the running-work
+  // list too (Live, the Monitor), and stop from there the same way.
+  function collectionJob(kind, btn, st, startBody, onOutcome) {
+    var busy = null, timer = null;
+    var stopBtn = document.createElement('button');
+    stopBtn.className = 'ui-row-btn';
+    stopBtn.textContent = 'Stop';
+    stopBtn.style.display = 'none';
+    st.parentNode.insertBefore(stopBtn, st);
+    function base() { return api('/api/collections/' + encodeURIComponent(cid) + '/' + kind); }
+    function show(text, color) { st.style.color = color || 'var(--text-mute)'; st.textContent = text || ''; }
+    function end() {
+      if (timer) { clearInterval(timer); timer = null; }
+      if (busy) { busy.stop(); busy = null; }
+      stopBtn.style.display = 'none';
+      stopBtn.disabled = false;
+    }
+    function poll() {
+      return fetch(base() + '/progress', {credentials: 'same-origin'})
+        .then(function(r){ return r.ok ? r.json() : {}; })
+        .then(function(p) {
+          if (p.progress) {
+            if (!busy) busy = window.uiBusyButton(btn);
+            if (!timer) timer = setInterval(poll, 2000);
+            stopBtn.style.display = '';
+            if (!stopBtn.disabled) show(p.progress);
+            return;
+          }
+          var watched = !!busy;
+          end();
+          if (p.outcome) onOutcome(p, watched, show);
+        }).catch(function(){});
+    }
+    stopBtn.addEventListener('click', function() {
+      stopBtn.disabled = true;
+      show('Stopping after the step running now...');
+      fetch(base() + '/stop', {method: 'POST', credentials: 'same-origin'}).then(poll);
+    });
+    btn.addEventListener('click', function() {
+      if (busy) return;
+      var body = startBody();
+      if (body === null) return;
+      busy = window.uiBusyButton(btn);
+      show('Starting...');
+      fetch(base(), {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body),
+      }).then(function(r){
+        if (!r.ok) return r.text().then(function(t){ throw new Error(t); });
+        return r.json();
+      }).then(function(out) {
+        if (out.running) { poll(); return; }
+        end();
+        show(out.message || '');
+      }).catch(function(err) {
+        end();
+        show('Failed: ' + (err && err.message || err), 'var(--danger,#ff7b72)');
+      });
+    });
+    // A run going, or just ended, when the page opens.
+    poll();
+  }
+  function outcomeColor(p) {
+    return /^(Failed|Stopped)/.test(p.outcome) ? 'var(--danger,#ff7b72)' : 'var(--accent,#56d364)';
+  }
+
+  // Research a topic with the seed-research agent (web search, then a write-up
+  // with its sources) and add the report to this collection. Higher-quality
+  // than a run of the plan (which adds raw pages); slower (an agent loop per
+  // topic).
+  collectionJob('research', $('#docs-research'), $('#docs-research-status'), function() {
     var topicInput = $('#docs-research-topic');
     var topic = (topicInput && topicInput.value || '').trim();
-    if (!topic) { topicInput && topicInput.focus(); return; }
-    var btn = $('#docs-research');
-    var st = $('#docs-research-status');
-    var orig = btn.textContent;
-    btn.disabled = true;
-    var frames = ['⠋','⠙','⠹','⠸','⠼','⠴','⠦','⠧','⠇','⠏'];
-    var fi = 0;
-    var timer = setInterval(function(){ btn.textContent = frames[fi] + ' Researching...'; fi = (fi+1)%frames.length; }, 100);
-    st.style.color = 'var(--text-mute)';
-    st.textContent = 'Searching, reading sources, synthesizing...';
-    fetch(api('/api/collections/' + encodeURIComponent(cid) + '/research'), {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({topic: topic}),
-    }).then(function(r){
-      if (!r.ok) return r.text().then(function(t){ throw new Error(t); });
-      return r.json();
-    }).then(function(out) {
-      clearInterval(timer); btn.textContent = orig; btn.disabled = false;
-      if (out.ingested > 0) {
-        st.style.color = 'var(--accent,#56d364)';
-        st.textContent = 'Added a cited research document.';
-        if (topicInput) topicInput.value = '';
-        loadSources(); loadDetail();
-      } else {
-        st.style.color = 'var(--danger,#ff7b72)';
-        st.textContent = 'Research produced nothing to add: try a more specific topic.';
-      }
-    }).catch(function(err) {
-      clearInterval(timer); btn.textContent = orig; btn.disabled = false;
-      st.style.color = 'var(--danger,#ff7b72)';
-      st.textContent = 'Failed: ' + (err && err.message || err);
-    });
+    if (!topic) { topicInput && topicInput.focus(); return null; }
+    return {topic: topic};
+  }, function(p, watched, show) {
+    show(p.outcome, outcomeColor(p));
+    if (watched) {
+      var topicInput = $('#docs-research-topic');
+      if (topicInput && !/^Failed/.test(p.outcome)) topicInput.value = '';
+      loadSources(); loadDetail();
+    }
   });
 
-  // Audit the collection: check the oldest documents for staleness via cited
-  // web research, and show the per-document report in a modal. Bounded server-
-  // side; one full research run per audited doc, so it can take a couple minutes.
-  $('#docs-audit').addEventListener('click', function() {
-    var btn = $('#docs-audit');
-    var st = $('#docs-audit-status');
-    var orig = btn.textContent;
-    btn.disabled = true;
-    var frames = ['⠋','⠙','⠹','⠸','⠼','⠴','⠦','⠧','⠇','⠏'];
-    var fi = 0;
-    var timer = setInterval(function(){ btn.textContent = frames[fi] + ' Auditing...'; fi = (fi+1)%frames.length; }, 100);
-    st.style.color = 'var(--text-mute)';
-    st.textContent = 'Checking the oldest documents: this can take a minute...';
-    fetch(api('/api/collections/' + encodeURIComponent(cid) + '/audit'), {
-      method: 'POST', credentials: 'same-origin',
-    }).then(function(r){
-      if (!r.ok) return r.text().then(function(t){ throw new Error(t); });
-      return r.json();
-    }).then(function(out) {
-      clearInterval(timer); btn.textContent = orig; btn.disabled = false;
-      st.textContent = '';
-      window.uiOpenSimpleModal({title: 'Collection Audit', width: '720px', mount: function(body) {
-        var md = document.createElement('div'); md.className = 'docs-audit-report';
-        body.appendChild(md);
-        window.uiRenderMarkdown(md, (out && out.report) || '_(no report)_');
-      }});
-    }).catch(function(err) {
-      clearInterval(timer); btn.textContent = orig; btn.disabled = false;
-      st.style.color = 'var(--danger,#ff7b72)';
-      st.textContent = 'Failed: ' + (err && err.message || err);
-    });
+  // Audit the collection: check the oldest documents for staleness with cited
+  // web research, one research run per document, and show the report. A page
+  // that watched it end opens the report; any page offers it for a while.
+  function openAuditReport(report) {
+    window.uiOpenSimpleModal({title: 'Collection Audit', width: '720px', mount: function(body) {
+      var md = document.createElement('div'); md.className = 'docs-audit-report';
+      body.appendChild(md);
+      window.uiRenderMarkdown(md, report || '_(no report)_');
+    }});
+  }
+  collectionJob('audit', $('#docs-audit'), $('#docs-audit-status'), function() {
+    return {};
+  }, function(p, watched, show) {
+    show(p.outcome, outcomeColor(p));
+    if (!p.report) return;
+    var link = document.createElement('a');
+    link.href = '#';
+    link.textContent = ' View report';
+    link.addEventListener('click', function(ev) { ev.preventDefault(); openAuditReport(p.report); });
+    $('#docs-audit-status').appendChild(link);
+    if (watched) openAuditReport(p.report);
   });
 
   function runSearch() {
