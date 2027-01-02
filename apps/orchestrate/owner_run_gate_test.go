@@ -2,7 +2,11 @@ package orchestrate
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -109,5 +113,68 @@ func TestABuiltInAgentInAnotherPersonsAppIsNotTheViewersOwn(t *testing.T) {
 	outside := agenthost.OutsideScope("v1", "visitor")
 	if ownerRunFor(AgentRecord{ID: "seed-builder", Owner: seedOwner}, outside) {
 		t.Error("a built-in agent counted as an outside visitor's own")
+	}
+}
+
+// runByOwner knows a built-in agent is somebody else's only when the record
+// says whose store it came from (storeOwner), and only LookupAppAgent says so.
+// So every way an agent reaches another app's turn is pinned here: a new Host
+// method that hands one out, a new caller of AppAgentOf, or an app building an
+// agenthost.Agent by hand (no record, so no owner: anyone's own) fails until
+// it is checked. Without this the gate reopens with nothing to show for it.
+func TestEveryAgentHandedToAnAppSaysWhoseStoreItCameFrom(t *testing.T) {
+	// Host methods that return an agent.
+	host := reflect.TypeOf((*agenthost.Host)(nil)).Elem()
+	agentType := reflect.TypeOf(agenthost.Agent{})
+	for i := 0; i < host.NumMethod(); i++ {
+		m := host.Method(i)
+		for j := 0; j < m.Type.NumOut(); j++ {
+			if m.Type.Out(j) == agentType && m.Name != "LookupAppAgent" {
+				t.Errorf("agenthost.Host.%s hands out an agent: stamp storeOwner as LookupAppAgent does, then list it here", m.Name)
+			}
+		}
+	}
+	// LookupAppAgent stamps it, and the trip through an app keeps it.
+	app, _, _ := newTestOrchestrate(t)
+	pinRootDB(t)
+	ag, ok := app.LookupAppAgent("alice", "seed-builder")
+	if !ok {
+		t.Fatal("alice's store does not find Builder")
+	}
+	if got := appRecord(ag).storeOwner; got != "alice" {
+		t.Errorf("an agent an app looked up says it came from %q, want alice's store", got)
+	}
+	if got := appRecord(AppAgentOf(appRecord(ag))).storeOwner; got != "alice" {
+		t.Errorf("the round trip through an app lost the store: %q", got)
+	}
+
+	// Who else makes an agenthost.Agent.
+	allowed := map[string]string{
+		"exposed.go":           "LookupAppAgent, which stamps the store",
+		"scheduled_updates.go": "a schedule's own agent, always in its author's store",
+		"agents/agents.go":     "a published agent, never a built-in one (agentSurfaceEligible), so its Owner says whose it is",
+	}
+	for _, root := range []string{"..", "../../private/", "../../tools", "../../core"} {
+		if _, err := os.Stat(root); err != nil {
+			continue
+		}
+		filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			b, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src, p := string(b), filepath.ToSlash(path)
+			key := strings.TrimPrefix(strings.TrimPrefix(p, "../orchestrate/"), "../")
+			if strings.Contains(src, "AppAgentOf(") && !strings.Contains(src, "func AppAgentOf(") && allowed[key] == "" {
+				t.Errorf("%s makes an agent for an app with AppAgentOf: from whose store, and does runByOwner still tell? Add it here once it does", p)
+			}
+			if strings.Contains(src, "agenthost.Agent{") && !strings.HasPrefix(p, "../orchestrate/") {
+				t.Errorf("%s builds an agenthost.Agent by hand: with no record it has no owner, and counts as whoever runs it. Look it up (LookupAppAgent) instead", p)
+			}
+			return nil
+		})
 	}
 }
