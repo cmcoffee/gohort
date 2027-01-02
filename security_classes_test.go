@@ -362,3 +362,61 @@ func TestEveryHTTPServerBoundsItsHeaderWait(t *testing.T) {
 		}
 	}
 }
+
+// An app folder is in a workspace the agent's shell writes, so everything the
+// server reads or writes in one goes through the folder's root (safefile's
+// ...In forms): a link planted in it otherwise put any file the server can
+// read into a collection or a tool's script (0.9.1446), or had a copy write
+// through it. The folder code names its folder in the function's name; the
+// few readers that do not are listed by name.
+func TestAppFoldersAreReadThroughTheirRoot(t *testing.T) {
+	serverMade := map[string]string{
+		"func appFoldersIn":       "lists the workspace's folder names; reads no file in one",
+		"func writeAppRepoFolder": "the app's history repository, in the server's data, and a stage it made itself",
+		"func appFolderFiles":     "a temporary folder it made itself and wrote from the app's record",
+		"func ownedFolderFrom":    "a temporary folder it made itself and wrote from the draft",
+		"func appVersionFolder":   "a temporary folder it made itself and wrote from the version",
+	}
+	alsoReaders := map[string]bool{"func readCollectionSeeds": true, "func readAppToolScript": true}
+	plain := regexp.MustCompile(`\bos\.(ReadFile|ReadDir|Open|OpenFile|WriteFile|Create)\(`)
+	fnStart := regexp.MustCompile(`(?m)^func `)
+	folderFn := regexp.MustCompile(`(?i)^func (\([^)]*\) )?\w*folder`)
+	found, seen := 0, map[string]bool{}
+	serverSources(t, false, func(path, src string) {
+		if !strings.HasPrefix(path, "apps/orchestrate/") {
+			return
+		}
+		starts := fnStart.FindAllStringIndex(src, -1)
+		for i, s := range starts {
+			end := len(src)
+			if i+1 < len(starts) {
+				end = starts[i+1][0]
+			}
+			fn := src[s[0]:end]
+			name := funcHeader(fn)
+			if !folderFn.MatchString(name) && !alsoReaders[name] {
+				continue
+			}
+			found++
+			m := plain.FindStringIndex(fn)
+			if m == nil {
+				continue
+			}
+			if _, ok := serverMade[name]; ok {
+				seen[name] = true
+				continue
+			}
+			line := strings.Count(src[:s[0]+m[0]], "\n") + 1
+			t.Errorf("%s:%d: %s uses os.%s in an app folder: use safefile's ...In form with the folder as its root, or add the function here if the folder is one the server made itself",
+				path, line, name, plain.FindStringSubmatch(fn[m[0]:])[1])
+		}
+	})
+	if found < 20 {
+		t.Errorf("found %d app folder functions, expected at least 20: has the check stopped seeing them?", found)
+	}
+	for name := range serverMade {
+		if !seen[name] {
+			t.Errorf("%s no longer needs its exception: take it off the list", name)
+		}
+	}
+}

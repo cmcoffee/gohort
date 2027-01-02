@@ -171,7 +171,7 @@ func folderAssetsInstallable(dir string) error {
 		return fmt.Errorf("assets/ holds %d files: an app keeps at most %d", len(files), appassets.MaxAppAssets)
 	}
 	for _, f := range files {
-		data, err := os.ReadFile(f)
+		data, err := safefile.ReadFileIn(dir, f)
 		if err != nil {
 			continue
 		}
@@ -473,7 +473,13 @@ func (m *measureWriter) lastError() string {
 }
 
 // copyAppFolder copies the folder from into to, which must not exist yet.
+// Both are in workspaces a script writes, so each read and write goes through
+// its folder's root: a file swapped for a link after the walk saw it is not
+// followed out of either.
 func copyAppFolder(from, to string) error {
+	if err := os.MkdirAll(to, 0o755); err != nil {
+		return err
+	}
 	return filepath.WalkDir(from, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -484,16 +490,16 @@ func copyAppFolder(from, to string) error {
 		}
 		dst := filepath.Join(to, rel)
 		if d.IsDir() {
-			return os.MkdirAll(dst, 0o755)
+			return safefile.MkdirAllIn(to, dst, 0o755)
 		}
 		if !d.Type().IsRegular() {
 			return nil // a link or a socket is not part of an app
 		}
-		b, err := os.ReadFile(p)
+		b, err := safefile.ReadFileIn(from, p)
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(dst, b, 0o644)
+		return safefile.WriteFileIn(to, dst, b, 0o644)
 	})
 }
 

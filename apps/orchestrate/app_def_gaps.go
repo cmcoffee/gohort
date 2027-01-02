@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/safefile"
 	"github.com/cmcoffee/gohort/tools/temptool"
 )
 
@@ -106,7 +107,7 @@ func folderScriptAssets(dir string) []string {
 			if fi, err := os.Lstat(f); err != nil || !fi.Mode().IsRegular() || fi.Size() > MaxAppAssetBytes {
 				continue
 			}
-			if data, err := os.ReadFile(f); err == nil {
+			if data, err := safefile.ReadFileIn(dir, f); err == nil {
 				out = append(out, string(data))
 			}
 		}

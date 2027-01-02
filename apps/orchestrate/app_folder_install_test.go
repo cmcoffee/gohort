@@ -399,3 +399,42 @@ func TestAnAssetAnInstallWouldDropIsRefusedByName(t *testing.T) {
 		t.Errorf("an asset the install would drop: %v", err)
 	}
 }
+
+// A measure copies an app folder into Builder's workspace, where a script
+// runs: a folder there that is a link out, planted before the copy reached
+// it, is not written through.
+func TestAnAppFolderCopyWritesThroughNoLink(t *testing.T) {
+	from, to, outside := t.TempDir(), filepath.Join(t.TempDir(), "x.app"), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(from, "agents", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Only the folder inside: a file beside it would be refused first, and
+	// the folder is what a plain MkdirAll would make outside.
+	if err := os.WriteFile(filepath.Join(from, "agents", "sub", "a.json"), []byte(`{"name":"a"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(from, "app.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(to, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(to, "agents")); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyAppFolder(from, to); err == nil {
+		t.Errorf("a copy through a planted link did not fail")
+	}
+	if left, _ := os.ReadDir(outside); len(left) != 0 {
+		t.Fatalf("the copy wrote through the link, out of the folder: %v", left)
+	}
+
+	// Without the link it copies as always.
+	clean := filepath.Join(t.TempDir(), "y.app")
+	if err := copyAppFolder(from, clean); err != nil {
+		t.Fatalf("copy: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(clean, "agents", "sub", "a.json")); err != nil || string(b) != `{"name":"a"}` {
+		t.Errorf("the copy holds %q, %v", b, err)
+	}
+}

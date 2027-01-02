@@ -28,6 +28,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appdraft"
 	"github.com/cmcoffee/gohort/core/appsource"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 // appUpstreamRef holds, in an imported app's history, the author's version
@@ -216,12 +217,12 @@ func mergeAppUpdate(live, theirs AppSpec, assets, owned map[string][]byte, expor
 // folderAssets are the assets in the folder abs, by name.
 func folderAssets(abs string) map[string][]byte {
 	out := map[string][]byte{}
-	entries, _ := os.ReadDir(filepath.Join(abs, "assets"))
+	entries, _ := safefile.ReadDirIn(abs, "assets")
 	for _, e := range entries {
 		if e.IsDir() || !ValidAppAssetName(e.Name()) {
 			continue
 		}
-		if b, err := os.ReadFile(filepath.Join(abs, "assets", e.Name())); err == nil {
+		if b, err := safefile.ReadFileIn(abs, filepath.Join("assets", e.Name())); err == nil {
 			out[e.Name()] = b
 		}
 	}

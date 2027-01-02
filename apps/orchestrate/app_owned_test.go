@@ -2,6 +2,7 @@ package orchestrate
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -346,5 +347,83 @@ func TestAnAppsCollectionCarriesItsSeedFiles(t *testing.T) {
 	}
 	if got := collectionSeeds(c); len(got) != 2 {
 		t.Errorf("a document went because its file was left out: %v", got)
+	}
+}
+
+// An app folder sits in a workspace the agent's shell writes. A link there to
+// a file outside is refused, not read into the app: a seed file that was one
+// put any file the server can read into a collection anyone using the app
+// searches, and a tool's script that was one became that tool's script.
+func TestAnAppFoldersOwnedFilesFollowNoLinkOut(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "secret.conf")
+	// JSON, so an owned file that was a link would read as one.
+	if err := os.WriteFile(outside, []byte(`{"name":"hunter2"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	put := func(abs, rel, body string) {
+		p := filepath.Join(abs, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(abs, rel string) {
+		p := filepath.Join(abs, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		name  string
+		files map[string]string // "" links the file to the one outside
+	}{
+		{"a collection's seed", map[string]string{"knowledge/notes.json": `{"name":"notes"}`, "knowledge/notes/seed.txt": ""}},
+		{"a tool's script", map[string]string{"tools/t.json": `{"name":"t","script_name":"t.py"}`, "tools/t.py": ""}},
+		{"an owned file itself", map[string]string{"agents/a.json": ""}},
+	}
+	for _, c := range cases {
+		// The same folder with a real file where the link goes reads: what is
+		// refused is the link, nothing else about the folder.
+		real, linked := t.TempDir(), t.TempDir()
+		for rel, body := range c.files {
+			if body == "" {
+				put(real, rel, `{"name":"a"}`)
+				link(linked, rel)
+				continue
+			}
+			put(real, rel, body)
+			put(linked, rel, body)
+		}
+		if _, err := readAppOwnedFolder(real, "x.app"); err != nil {
+			t.Fatalf("%s: the folder with a real file does not read: %v", c.name, err)
+		}
+		f, err := readAppOwnedFolder(linked, "x.app")
+		if err == nil {
+			t.Errorf("%s: a link out of the folder was read, not refused", c.name)
+		}
+		if strings.Contains(fmt.Sprintf("%+v", f), "hunter2") {
+			t.Errorf("%s: the file outside reached the app: %+v", c.name, f)
+		}
+	}
+
+	// What a draft keeps of the folder, and the assets an update reads from
+	// it, leave a link out: the real files beside it are kept.
+	abs := t.TempDir()
+	put(abs, "agents/a.json", `{"name":"a"}`)
+	link(abs, "agents/b.json")
+	put(abs, "assets/data.json", `{}`)
+	link(abs, "assets/leak.json")
+	owned := folderOwnedFiles(abs)
+	if _, ok := owned["agents/a.json"]; !ok || len(owned) != 1 {
+		t.Errorf("a draft keeps %v, want only agents/a.json", owned)
+	}
+	assets := folderAssets(abs)
+	if _, ok := assets["data.json"]; !ok || len(assets) != 1 {
+		t.Errorf("an update reads assets %v, want only data.json", assets)
 	}
 }

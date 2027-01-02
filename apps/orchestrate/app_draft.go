@@ -24,6 +24,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appdraft"
 	"github.com/cmcoffee/gohort/core/apptools"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 // editsDrafts reports whether this turn's app changes go to a draft: an
@@ -460,7 +461,8 @@ func folderOwnedFiles(abs string) map[string][]byte {
 			if err != nil || e.IsDir() {
 				return nil
 			}
-			if b, err := os.ReadFile(p); err == nil {
+			// Through the folder's root: a link is not followed out of it.
+			if b, err := safefile.ReadFileIn(abs, p); err == nil {
 				rel, _ := filepath.Rel(abs, p)
 				out[filepath.ToSlash(rel)] = b
 			}

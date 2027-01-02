@@ -15,6 +15,7 @@ package core
 
 import (
 	"fmt"
+	"github.com/cmcoffee/gohort/core/safefile"
 	"io"
 	"os"
 	"path/filepath"
@@ -158,7 +159,10 @@ func CopyToolStateBack(owner, name, srcStateDir string) error {
 
 // copyTree recursively copies src into dst. dst is created (or
 // reused). Symlinks are skipped — defense in depth at the FS
-// boundary even though state dirs shouldn't contain them.
+// boundary even though state dirs shouldn't contain them. One side is a
+// sandbox a script wrote, so each open goes through its folder's root
+// (safefile): a file swapped for a link after the walk saw it is not
+// followed out.
 func copyTree(src, dst string) error {
 	info, err := os.Stat(src)
 	if err != nil {
@@ -189,14 +193,14 @@ func copyTree(src, dst string) error {
 			return nil
 		}
 		if fi.IsDir() {
-			return os.MkdirAll(target, fi.Mode().Perm()&0700)
+			return safefile.MkdirAllIn(dst, target, fi.Mode().Perm()&0700)
 		}
-		in, err := os.Open(path)
+		in, err := safefile.OpenIn(src, path)
 		if err != nil {
 			return err
 		}
 		defer in.Close()
-		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, fi.Mode().Perm()&0700)
+		out, err := safefile.OpenFileIn(dst, target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, fi.Mode().Perm()&0700)
 		if err != nil {
 			return err
 		}

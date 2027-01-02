@@ -27,6 +27,7 @@ import (
 	"github.com/cmcoffee/gohort/core/appdraft"
 	"github.com/cmcoffee/gohort/core/applocal"
 	"github.com/cmcoffee/gohort/core/apptools"
+	"github.com/cmcoffee/gohort/core/safefile"
 	"github.com/cmcoffee/gohort/core/ui"
 )
 
@@ -188,11 +189,15 @@ type appOwnedFolder struct {
 }
 
 // readAppOwnedFolder reads the folder's owned files. One that does not parse
-// is an error naming it: the install stops before anything is saved.
+// is an error naming it: the install stops before anything is saved. Every
+// read goes through the folder's root (safefile): the folder is in a
+// workspace the agent's shell writes, and a link there would have put
+// whatever it named, any file the server can read, into a collection or a
+// tool's script.
 func readAppOwnedFolder(abs, rel string) (appOwnedFolder, error) {
 	f := appOwnedFolder{agents: map[string]agentExport{}, pipelines: map[string]PipelineDef{}, machines: map[string]MachineDef{}, tools: map[string]TempTool{}, collections: map[string]collectionFile{}, raw: map[string][]byte{}}
 	for _, dir := range appOwnedDirs {
-		entries, err := os.ReadDir(filepath.Join(abs, dir))
+		entries, err := safefile.ReadDirIn(abs, dir)
 		if err != nil {
 			continue
 		}
@@ -201,7 +206,7 @@ func readAppOwnedFolder(abs, rel string) (appOwnedFolder, error) {
 				continue
 			}
 			file := dir + "/" + e.Name()
-			b, err := os.ReadFile(filepath.Join(abs, dir, e.Name()))
+			b, err := safefile.ReadFileIn(abs, filepath.Join(dir, e.Name()))
 			if err != nil {
 				return f, err
 			}
@@ -231,7 +236,7 @@ func readAppOwnedFolder(abs, rel string) (appOwnedFolder, error) {
 					bad = fmt.Errorf("it names no collection")
 				}
 				if bad == nil {
-					v.seeds, bad = readCollectionSeeds(filepath.Join(abs, dir, strings.TrimSuffix(e.Name(), ".json")))
+					v.seeds, bad = readCollectionSeeds(abs, filepath.Join(dir, strings.TrimSuffix(e.Name(), ".json")))
 				}
 				f.collections[file] = v
 			case "tools":
@@ -277,7 +282,7 @@ func readAppToolScript(abs, file string, t *TempTool) error {
 		return nil
 	}
 	side := strings.TrimSuffix(file, ".json") + appToolScriptExt(t.ScriptName)
-	b, err := os.ReadFile(filepath.Join(abs, filepath.FromSlash(side)))
+	b, err := safefile.ReadFileIn(abs, filepath.FromSlash(side))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return nil
@@ -965,8 +970,8 @@ func seedTitle(text, file string) string {
 }
 
 // readCollectionSeeds reads the seed files in dir (a missing dir has none).
-func readCollectionSeeds(dir string) (map[string]string, error) {
-	entries, err := os.ReadDir(dir)
+func readCollectionSeeds(abs, dir string) (map[string]string, error) {
+	entries, err := safefile.ReadDirIn(abs, dir)
 	if err != nil {
 		return nil, nil
 	}
@@ -975,7 +980,7 @@ func readCollectionSeeds(dir string) (map[string]string, error) {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".txt") {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		b, err := safefile.ReadFileIn(abs, filepath.Join(dir, e.Name()))
 		if err != nil {
 			return nil, err
 		}
