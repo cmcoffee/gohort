@@ -218,9 +218,21 @@ func TestAResearchSourceIsAnAgentsTool(t *testing.T) {
 // first in the list: exactly the ones Private mode takes away, unless a tool
 // names a heading of its own. Nothing else is under it.
 func TestBuiltInNetworkIsWhatPrivateModeTakesAway(t *testing.T) {
+	// A tool that declares only the network capability, no InternetTool
+	// flag: the heading and the Private count read the flag alone and
+	// missed it, while the turn took it away.
+	RegisterChatTool(&fakeNetTool{})
 	net := map[string]bool{}
 	for _, n := range internetWorkerToolNames() {
 		net[n] = true
+	}
+	for _, ct := range FilterChatTools(BlockedTools) {
+		if isNetworkTool(ct) && !net[ct.Name()] {
+			t.Errorf("Private mode takes %s away, but the chat page's count keeps it", ct.Name())
+		}
+	}
+	if !net["band_net_probe"] {
+		t.Error("a tool declaring only the network capability is not counted as reaching outside")
 	}
 	opts := availableWorkerToolOptions("")
 	if len(opts) == 0 || !net["browse_page"] {
@@ -241,7 +253,7 @@ func TestBuiltInNetworkIsWhatPrivateModeTakesAway(t *testing.T) {
 	}
 	for _, o := range opts {
 		switch o.Value {
-		case "browse_page", "screenshot_page":
+		case "browse_page", "screenshot_page", "band_net_probe":
 			if o.Group != builtinNetworkGroup {
 				t.Errorf("%s is under %q, not %s", o.Value, o.Group, builtinNetworkGroup)
 			}
