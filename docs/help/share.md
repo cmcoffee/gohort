@@ -23,6 +23,8 @@ Other things have a share list in the same shape on their own page.
 
 They use your agent with your tools and documents, through that agent only. Your keys are never shown to them. If the agent uses an account of yours (an API key, a sign-in), they can connect their own under **Extensions › Connected Accounts** so the calls go out as them.
 
+What only an owner does stays with you: building agents and tools, scheduling, and reading the agent's past runs. That holds for an app you share too, including one whose chat uses a built-in agent such as Builder. The people you share the app with talk to that agent without those tools.
+
 ## Related
 
 [Connect your accounts and keys](accounts.md)

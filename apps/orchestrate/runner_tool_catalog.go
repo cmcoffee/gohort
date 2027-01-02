@@ -344,10 +344,10 @@ func (wc *workerCatalog) authoringTools() {
 	// truthfully reported it could not author, and the missing tools read
 	// as a model hallucination for three debugging sessions.
 	//
-	// Every other owner check in the package already admits seedOwner
-	// (agent_credentials.go, agents_grouped_tool.go, admin_tool_scope.go);
-	// this one was the outlier.
-	wc.ownerRun = t.agent.Owner == "" || t.agent.Owner == seedOwner || t.agent.Owner == t.user
+	// But only in the caller's own store: a virgin seed bound to somebody
+	// else's shared app reads "system" too, and counting it as the viewer's
+	// own handed them Builder's authoring tools. runByOwner is the one rule.
+	wc.ownerRun = t.runByOwner()
 	// An authoring agent running for someone who is NOT its owner loses the
 	// whole authoring catalog. That is the correct security answer, but it
 	// used to happen in total silence: the model found no tool_def, invented

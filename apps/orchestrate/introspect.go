@@ -295,13 +295,30 @@ func effectiveExtraToolsets(a AgentRecord) []string {
 // owner: not someone it is shared with, a person outside gohort, or a
 // contact writing in on a channel.
 func (t *chatTurn) ownerOnTurn() bool {
-	if t.outsideAudience() {
-		return false
-	}
-	if a := t.agent; a.Owner != "" && a.Owner != t.user {
+	if !t.runByOwner() {
 		return false
 	}
 	return t.requesterChannel == "" || t.requesterOwnerHandle
+}
+
+// runByOwner reports whether the person this turn runs for owns its agent:
+// the one answer every owner-only part of a turn goes by. An agent with no
+// owner set, or a built-in one ("system"), is the person's own only in their
+// own store. Bound to somebody else's shared app (storeOwner) it is not the
+// viewer's, or Builder's authoring tools went to whoever the app was shared
+// with; and no agent is an outside visitor's.
+func (t *chatTurn) runByOwner() bool {
+	if t == nil || t.outsideAudience() {
+		return false
+	}
+	if t.ownerUser != "" && t.ownerUser != t.user {
+		return false
+	}
+	if s := t.agent.storeOwner; s != "" && s != t.user {
+		return false
+	}
+	o := t.agent.Owner
+	return o == "" || o == seedOwner || o == t.user
 }
 
 // safeguardsSection is introspect's "safeguards": how this agent is set
@@ -391,7 +408,7 @@ func (t *chatTurn) pendingRequestsSection() string {
 	var b strings.Builder
 	b.WriteString("## Requests waiting for the owner's approval\n")
 	a := t.agent
-	if a.Owner != "" && a.Owner != t.user {
+	if !t.runByOwner() {
 		b.WriteString("- Pending requests are the agent owner's to see, not shown on this turn.\n\n")
 		return b.String()
 	}

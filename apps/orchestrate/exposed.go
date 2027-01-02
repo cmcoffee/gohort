@@ -567,6 +567,7 @@ func (T *OrchestrateApp) LookupAppAgent(owner, agentID string) (agenthost.Agent,
 	if !ok {
 		return agenthost.Agent{}, false
 	}
+	rec.storeOwner = owner
 	return AppAgentOf(rec), true
 }
 

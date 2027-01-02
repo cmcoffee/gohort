@@ -1,11 +1,18 @@
 package orchestrate
 
-import "testing"
+import (
+	"context"
+	"slices"
+	"testing"
 
-// ownerRunFor mirrors the gate in resolveWorkerTools. Kept as a helper so the
-// rule is testable without standing up a whole chatTurn.
+	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/agenthost"
+)
+
+// ownerRunFor is the gate in resolveWorkerTools (runByOwner) on a bare turn.
+// It used to be a copy of the rule, which let the rule drift from its test.
 func ownerRunFor(agent AgentRecord, user string) bool {
-	return agent.Owner == "" || agent.Owner == seedOwner || agent.Owner == user
+	return (&chatTurn{agent: agent, user: user}).runByOwner()
 }
 
 // THE BUG: loadAgent stamps an unshadowed seed with Owner = seedOwner
@@ -59,5 +66,48 @@ func TestShadowedSeedGatesOnItsOwner(t *testing.T) {
 	}
 	if ownerRunFor(shadowed, "bob@example.com") {
 		t.Error("a shadowed seed must not grant authoring to another user")
+	}
+}
+
+// A built-in agent bound to somebody else's shared app is not the viewer's
+// own. It says "system" wherever it is found, and the gate counted that as
+// whoever ran it: a person alice's app was shared with got Builder's whole
+// authoring and operator catalog (create_agent, tool_def, a credential's
+// secret, schedule). alice, in her own app, keeps all of it. And no built-in
+// agent is an outside visitor's.
+func TestABuiltInAgentInAnotherPersonsAppIsNotTheViewersOwn(t *testing.T) {
+	app, _, _ := newTestOrchestrate(t)
+	pinRootDB(t)
+	catalog := func(user string) []string {
+		ag, ok := app.LookupAppAgent("alice", "seed-builder")
+		if !ok {
+			t.Fatal("alice's app does not find Builder")
+		}
+		turn := &chatTurn{app: app, agent: appRecord(ag), user: user, udb: UserDB(app.DB, user), ctx: context.Background(), askVia: approveEveryChange}
+		_, names, err := turn.resolveWorkerTools(turn.newToolSession(), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := turn.ownerOnTurn(); got != (user == "alice") {
+			t.Errorf("%s: owner on the turn = %v", user, got)
+		}
+		return names
+	}
+	owners := []string{"create_agent", "tool_def", "store_credential_secret", "schedule", "delegate"}
+	mine := catalog("alice")
+	for _, n := range owners {
+		if !slices.Contains(mine, n) {
+			t.Errorf("alice lost %s in her own app: %v", n, mine)
+		}
+	}
+	theirs := catalog("bob")
+	for _, n := range owners {
+		if slices.Contains(theirs, n) {
+			t.Errorf("bob, using alice's app, was given %s", n)
+		}
+	}
+	outside := agenthost.OutsideScope("v1", "visitor")
+	if ownerRunFor(AgentRecord{ID: "seed-builder", Owner: seedOwner}, outside) {
+		t.Error("a built-in agent counted as an outside visitor's own")
 	}
 }

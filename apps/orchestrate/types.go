@@ -56,6 +56,11 @@ type GuardrailException struct {
 type AgentRecord struct {
 	ID          string `json:"id"`
 	Owner       string `json:"owner"`
+	// storeOwner is the person whose store this record was found in, when an
+	// app looks it up for whoever is using it (LookupAppAgent). Never stored.
+	// A built-in agent says only "system", so this is what tells a person's
+	// own from one bound to somebody else's shared app (runByOwner).
+	storeOwner  string
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	// Category is the owner's label for a group of related top-level agents

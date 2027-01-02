@@ -50,8 +50,7 @@ func (t *chatTurn) collectionKeepingTools(sess *ToolSession) []AgentToolDef {
 	if t == nil || t.app == nil {
 		return nil
 	}
-	owner := t.agent.Owner == "" || t.agent.Owner == seedOwner || t.agent.Owner == t.user
-	if !owner || nonOwnerRequester(t.ctx) {
+	if !t.runByOwner() || nonOwnerRequester(t.ctx) {
 		return nil
 	}
 	var out []AgentToolDef
