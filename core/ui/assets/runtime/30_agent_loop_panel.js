@@ -2239,16 +2239,24 @@
       }, [cfg.new_label || 'New']));
     }
     (function() {
-      var groupOrder = [], groupMap = {};
+      // A menu sits where its first action is declared, among the flat
+      // buttons: a page puts a menu first by declaring it first, and one that
+      // declares its menus last keeps them last.
+      var groupMap = {}, drawn = {};
       (cfg.actions || []).forEach(function(action) {
-        if (action.group) {
-          if (!groupMap[action.group]) { groupMap[action.group] = []; groupOrder.push(action.group); }
-          groupMap[action.group].push(action);
-        } else {
+        if (!action.group) return;
+        if (!groupMap[action.group]) groupMap[action.group] = [];
+        groupMap[action.group].push(action);
+      });
+      (cfg.actions || []).forEach(function(action) {
+        if (!action.group) {
           actionsBar.appendChild(makeActionButton(action));
+        } else if (!drawn[action.group]) {
+          drawn[action.group] = true;
+          actionsBar.appendChild(makeGroupToggle(action.group));
         }
       });
-      groupOrder.forEach(function(gname) {
+      function makeGroupToggle(gname) {
         // The menu is portaled to <body> (position:fixed, placed from the
         // button's rect) — the toolbar's list-top cascade kept pulling an
         // in-toolbar menu into normal flow, so we get it out of the toolbar's
@@ -2272,8 +2280,8 @@
           fill: function(box) { box.appendChild(menu); },
           onOpen: function() { setOpenTopbarMenu(closeMenu); },
           onClose: function() { clearOpenTopbarMenu(closeMenu); }});
-        actionsBar.appendChild(toggle);
-      });
+        return toggle;
+      }
     })();
     // Copy session — registered as a built-in client action so apps
     // can place it wherever they want in their Actions list. Closes

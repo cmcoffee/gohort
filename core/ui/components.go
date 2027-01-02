@@ -205,8 +205,10 @@ type ToolbarAction struct {
 	// Group, when set, collapses this action into a "<Group> ▾" dropdown in the
 	// toolbar instead of rendering as a standalone button. Actions sharing a
 	// Group land in the same menu, in declared order; ungrouped actions stay as
-	// flat buttons (the always-visible primaries). Lets a crowded toolbar shed
-	// its rarely-used actions into a few overflow menus without per-app JS.
+	// flat buttons (the always-visible primaries). The menu sits where its
+	// first action is declared, so a page puts a menu first by declaring it
+	// first. Lets a crowded toolbar shed its rarely-used actions into a few
+	// overflow menus without per-app JS.
 	Group string `json:"group,omitempty"`
 	// Prompt makes this a GUIDED action: clicking it types this text into the
 	// composer and sends it as the user's turn. URL and Method are ignored —

@@ -19,6 +19,8 @@ On one of your apps, Anvil looks at the page as it works, and runs the app's che
 
 An app you maintain for someone else opens the same way, as its owner's app. **Install** puts in what a maintainer may change: its sections, wording, layout, notes and checks. Its scripts, page code, assets and settings stay the owner's, and an install that changes one of them is refused naming it. What the app owns (its agents and collections) and its history stay the owner's, and are not in the project; going back to an earlier version is the owner's too. If the owner takes you off, the project stays yours to read, and nothing in it installs.
 
+The project's bar starts with the **Project** menu (its settings, what Anvil learned, permissions, copying the session), then **Changes**, then what the project does with its work: on an app, **Preview**, **Install** and **History** (Install commits, so an app has no Commit); on a repository, **Commits**, **Commit** and **Publish**. **Download** is last.
+
 Anvil never pushes on its own. **Publish** sends your commits elsewhere, where that is allowed, or you can download them.
 
 Which model does Anvil's work is under a project's **Settings**, in **Model**: the same Lead model scale, reasoning and Private switch an agent has, for all your projects. A project's own **Reasoning** can override it for that project.

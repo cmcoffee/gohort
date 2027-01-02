@@ -309,52 +309,20 @@ const anvilWorkspaceCSS = `.ui-agent .ui-agent-extras.ui-agent-extras-in-side .u
 .ui-agent.ui-agent-list-top .ui-agent-extras-label { display: none; }`
 
 // toolbarActions builds the open project's bar, by what each button acts on.
-// Out front: what changed, and what this kind of project does with it (a
-// repository commits and pushes, an app previews and installs), then its
-// commands. Behind two menus: taking the work away as a file, and the
-// project's own settings and records. Projects, and adding one, are on the
-// home page.
+// First the Project menu (the project's own settings and records), then
+// Changes, then what this kind of project does with its work (a repository
+// commits and pushes, an app previews and installs) and its commands, and
+// last the Download menu for taking the work away as a file. A menu sits
+// where its first action is declared, so the Project menu's are declared
+// first. Projects, and adding one, are on the home page.
 func (T *Anvil) toolbarActions(p Project, user string, isAdmin bool) []ui.ToolbarAction {
-	out := []ui.ToolbarAction{
-		{Label: "Changes", Method: "client", URL: "anvil_history",
-			Title: "What differs from the last commit, and every edit Anvil made"},
-	}
-	// What was committed: an app's project has History in its place.
-	if p.Source != sourceApp {
-		out = append(out, ui.ToolbarAction{Label: "Commits", Method: "client", URL: "anvil_commits",
-			Title: "The project's commits, newest first, and what each changed"})
-	}
-	// Record the work and send it out (publish.go).
-	if commitRefusal(p, user, isAdmin) == "" {
-		out = append(out, ui.ToolbarAction{Label: "Commit", Method: "client", URL: "anvil_commit",
-			Title: "Record what differs from the last commit as a commit of yours"})
-	}
-	if T.publishRefusal(p, user, isAdmin) == "" {
-		out = append(out, pushAction(p))
-	}
-	// One of your apps: see the working copy, and put it live.
-	if p.Source == sourceApp && writeAllowed(p, user, isAdmin) {
-		out = append(out,
-			ui.ToolbarAction{Label: "Preview", Method: "client", URL: "anvil_app_preview",
-				Title: "Open your working copy of the app; only you see it"},
-			ui.ToolbarAction{Label: "Install", Method: "client", URL: "anvil_app_install",
-				Title: "Put your changes live, through the app's checks"})
-		// The app's history is its owner's (app_history_view.go).
-		if !p.maintainsApp() {
-			out = append(out, ui.ToolbarAction{Label: "History", Method: "client", URL: "anvil_app_history",
-				Title: "Every version the app went live as, what each changed, and going back to one"})
-		}
-	}
-	// A checkout of the caller's that is not an app yet: out front when it
-	// holds an app's folder, in the Project menu while it does not. Always
-	// there, because the bar is drawn once and a turn can make the folder.
-	if newAppOffRefusal(p, user) == "" {
-		a := ui.ToolbarAction{Label: "Install as a new app", Method: "client", URL: "anvil_app_install_new",
-			Title: "Make this project's app.json and files one of your apps, through the checks an install runs; the project is the app's from then on"}
-		if newAppRefusal(p, user) != "" {
-			a.Group = "Project"
-		}
-		out = append(out, a)
+	out := T.projectMenu(p, user, isAdmin)
+	out = append(out, ui.ToolbarAction{Label: "Changes", Method: "client", URL: "anvil_history",
+		Title: "What differs from the last commit, and every edit Anvil made"})
+	if p.Source == sourceApp {
+		out = append(out, T.appActions(p, user, isAdmin)...)
+	} else {
+		out = append(out, T.repoActions(p, user, isAdmin)...)
 	}
 	// Gated on PERMISSION, not on whether commands exist. An allowed user with
 	// none configured gets the button and a modal saying so, which is where
@@ -369,18 +337,80 @@ func (T *Anvil) toolbarActions(p Project, user string, isAdmin bool) []ui.Toolba
 		out = append(out, ui.ToolbarAction{Label: "The repository as a bundle", Group: "Download", Method: "client", URL: "anvil_download_bundle",
 			Title: "The whole committed history as one file: git clone it at home and push from there"})
 	}
-	return append(out,
-		ui.ToolbarAction{Label: "Settings", Group: "Project", Method: "client", URL: "anvil_settings",
+	return out
+}
+
+// projectMenu is the Project menu: the project's settings and records. A
+// checkout that does not hold an app's folder yet has Install as a new app
+// here, out front once it does. (An app's project has no Commit at all:
+// Install commits, publish.go.)
+func (T *Anvil) projectMenu(p Project, user string, isAdmin bool) []ui.ToolbarAction {
+	out := []ui.ToolbarAction{
+		{Label: "Settings", Group: "Project", Method: "client", URL: "anvil_settings",
 			Title: "This project's notes, check, reasoning, commands and dependencies"},
-		ui.ToolbarAction{Label: "What Anvil learned", Group: "Project", Method: "client", URL: "anvil_notes",
+		{Label: "What Anvil learned", Group: "Project", Method: "client", URL: "anvil_notes",
 			Title: "The working notes Anvil keeps about this project: review, correct or clear them"},
-		ui.ToolbarAction{Label: "Permissions", Group: "Project", Method: "client", URL: "anvil_permissions",
+		{Label: "Permissions", Group: "Project", Method: "client", URL: "anvil_permissions",
 			Title: "Commands you allowed in this project without being asked again"},
 		// The panel's own: the open session as Markdown, every step in it,
 		// to paste into another assistant.
-		ui.ToolbarAction{Label: "Copy session", Group: "Project", Method: "client", URL: "copy_session",
+		{Label: "Copy session", Group: "Project", Method: "client", URL: "copy_session",
 			Title: "Copy this conversation, with every step it took, to paste elsewhere"},
-	)
+	}
+	if newAppOffRefusal(p, user) == "" && newAppRefusal(p, user) != "" {
+		out = append(out, newAppAction("Project"))
+	}
+	return out
+}
+
+// appActions is an app's project's buttons, in the order the work goes: see
+// the working copy, put it live, then what went live before. An app the
+// person maintains has no History, which is its owner's
+// (app_history_view.go).
+func (T *Anvil) appActions(p Project, user string, isAdmin bool) []ui.ToolbarAction {
+	var out []ui.ToolbarAction
+	if writeAllowed(p, user, isAdmin) {
+		out = append(out,
+			ui.ToolbarAction{Label: "Preview", Method: "client", URL: "anvil_app_preview",
+				Title: "Open your working copy of the app; only you see it"},
+			ui.ToolbarAction{Label: "Install", Method: "client", URL: "anvil_app_install",
+				Title: "Put your changes live, through the app's checks"})
+		if !p.maintainsApp() {
+			out = append(out, ui.ToolbarAction{Label: "History", Method: "client", URL: "anvil_app_history",
+				Title: "Every version the app went live as, what each changed, and going back to one"})
+		}
+	}
+	if T.publishRefusal(p, user, isAdmin) == "" {
+		out = append(out, pushAction(p))
+	}
+	return out
+}
+
+// repoActions is a repository's buttons: what was committed, recording the
+// work and sending it out (publish.go), and making it an app once it holds
+// an app's folder. Install as a new app is always on the bar somewhere,
+// because the bar is drawn once and a turn can make the folder.
+func (T *Anvil) repoActions(p Project, user string, isAdmin bool) []ui.ToolbarAction {
+	out := []ui.ToolbarAction{{Label: "Commits", Method: "client", URL: "anvil_commits",
+		Title: "The project's commits, newest first, and what each changed"}}
+	if commitRefusal(p, user, isAdmin) == "" {
+		out = append(out, ui.ToolbarAction{Label: "Commit", Method: "client", URL: "anvil_commit",
+			Title: "Record what differs from the last commit as a commit of yours"})
+	}
+	if T.publishRefusal(p, user, isAdmin) == "" {
+		out = append(out, pushAction(p))
+	}
+	if newAppOffRefusal(p, user) == "" && newAppRefusal(p, user) == "" {
+		out = append(out, newAppAction(""))
+	}
+	return out
+}
+
+// newAppAction is Install as a new app, in the menu group (or out front
+// when "").
+func newAppAction(group string) ui.ToolbarAction {
+	return ui.ToolbarAction{Label: "Install as a new app", Group: group, Method: "client", URL: "anvil_app_install_new",
+		Title: "Make this project's app.json and files one of your apps, through the checks an install runs; the project is the app's from then on"}
 }
 
 // pushAction is Publish until the repository has somewhere it goes, then

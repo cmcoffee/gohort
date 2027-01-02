@@ -363,3 +363,46 @@ func TestAMessageBodyIsNoWiderThanItsMessage(t *testing.T) {
 		t.Errorf("a message body sized to what it holds has no max-width, so a long code line widens the reply past the conversation:\n%s", m[1])
 	}
 }
+
+// A toolbar menu sits where its first action is declared, among the flat
+// buttons: a page that declares a menu first gets it first, and one that
+// declares its menus last keeps them last.
+func TestAToolbarMenuSitsWhereItsFirstActionIsDeclared(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not available")
+	}
+	src := readRuntimeFile(t, "30_agent_loop_panel.js")
+	i := strings.Index(src, "    (function() {\n      // A menu sits where its first action is declared")
+	if i < 0 {
+		t.Fatal("the toolbar's action loop is gone from the runtime")
+	}
+	end := strings.Index(src[i:], "\n    })();")
+	if end < 0 {
+		t.Fatal("could not bound the toolbar's action loop")
+	}
+	loop := src[i : i+end+len("\n    })();")]
+	bar := func(actions string) string {
+		return runNode(t, `
+var drawn = [];
+var actionsBar = {appendChild: function(x) { drawn.push(x.label || x.children[0]); }};
+function el(tag, attrs, children) { return {children: children || [], appendChild: function() {}, addEventListener: function() {}}; }
+function makeActionButton(a) { return {label: a.label}; }
+function runToolbarAction() {}
+function setOpenTopbarMenu() {}
+function clearOpenTopbarMenu() {}
+var window = {uiDropdown: function() { return {close: function() {}}; }};
+var cfg = {actions: `+actions+`};
+`+loop+`
+console.log(drawn.join(' | '));`)
+	}
+	for _, c := range []struct{ actions, want string }{
+		{`[{label:'Settings',group:'Project'},{label:'Changes'},{label:'Copy',group:'Project'},{label:'Patch',group:'Download'},{label:'Run'}]`,
+			"Project ▾ | Changes | Download ▾ | Run"},
+		{`[{label:'New'},{label:'Edit'},{label:'Map',group:'More'},{label:'Clear',group:'More'}]`,
+			"New | Edit | More ▾"},
+	} {
+		if got := bar(c.actions); got != c.want {
+			t.Errorf("the bar reads %q, want %q", got, c.want)
+		}
+	}
+}

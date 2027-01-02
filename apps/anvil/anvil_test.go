@@ -1954,6 +1954,37 @@ func TestTheProjectBarIsGroupedByWhatItActsOn(t *testing.T) {
 	if app["Preview"] != "" || app["Install"] != "" {
 		t.Errorf("an app's Preview and Install are not out front: %v", app)
 	}
+
+	// In the order the bar draws it, each menu where its first action is.
+	drawn := func(p Project) string {
+		var out []string
+		seen := map[string]bool{}
+		for _, a := range T.toolbarActions(p, "u", true) {
+			switch {
+			case a.Group == "":
+				out = append(out, a.Label)
+			case !seen[a.Group]:
+				seen[a.Group] = true
+				out = append(out, a.Group+" ▾")
+			}
+		}
+		return strings.Join(out, " | ")
+	}
+	for _, c := range []struct {
+		p    Project
+		want string
+	}{
+		{Project{ID: "a", Name: "app", Kind: KindClone, Owner: "u", Source: sourceApp, AppSlug: "app"},
+			"Project ▾ | Changes | Preview | Install | History | Run | Download ▾"},
+		{Project{ID: "m", Name: "app", Kind: KindClone, Owner: "u", Source: sourceApp, AppSlug: "app", AppOwner: "alice"},
+			"Project ▾ | Changes | Preview | Install | Run | Download ▾"},
+		{Project{ID: "r", Name: "repo", Kind: KindClone, Owner: "u", Source: sourceNew},
+			"Project ▾ | Changes | Commits | Commit | Publish | Run | Download ▾"},
+	} {
+		if got := drawn(c.p); got != c.want {
+			t.Errorf("the bar of %s reads %q, want %q", c.p.ID, got, c.want)
+		}
+	}
 }
 
 // A file is found by name in the project and its linked dependencies, binary
