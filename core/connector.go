@@ -751,6 +751,10 @@ type ConnectionSignIn struct {
 	Name, Send, Secret, Profile string
 	Addresses                   []string
 	TokenURL, Scope             string
+	// MadeBy is who set up the connection (its connector's Owner): its calls
+	// reach what that person may, so one made by somebody who is not an
+	// administrator does not reach the machine gohort runs on.
+	MadeBy string
 }
 
 // Credential is the credential one call of connection cs.Name is made
@@ -765,7 +769,7 @@ func (cs ConnectionSignIn) Credential() (SecureCredential, error) {
 		return SecureCredential{}, fmt.Errorf("the connection %s's secret was given for no address", name)
 	}
 	c := SecureCredential{Name: connectionScopeName(name), BaseURL: addresses[0], connection: name,
-		Description: "The secret connection " + name + " keeps, for one call."}
+		Description: "The secret connection " + name + " keeps, for one call.", madeBy: cs.MadeBy}
 	for _, a := range addresses[1:] {
 		if u, err := url.Parse(a); err == nil && u.Host != "" {
 			c.AlsoCovers = append(c.AlsoCovers, strings.ToLower(u.Scheme+"://"+u.Host))

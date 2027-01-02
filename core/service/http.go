@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -34,11 +35,25 @@ type transport struct {
 	sess *ToolSession
 	// auth is the connection's secret, when the spec's calls carry one.
 	auth *connectionAuth
+	// owner is who set up the connection (Spec.owner).
+	owner string
 }
 
 // transport is how a settled spec's calls are made, as sess.
 func (s Spec) transport(sess *ToolSession) transport {
-	return transport{p: s.Provider, sess: sess, auth: s.auth}
+	return transport{p: s.Provider, sess: sess, auth: s.auth, owner: s.owner}
+}
+
+// dialer is what a keyless call to the service's own host dials through,
+// checked on the address actually dialled: never a cloud metadata address,
+// and not the machine gohort runs on for a connection somebody who is not an
+// administrator set up. (The governed dispatch decides the same by
+// SecureCredential.reachOwner.)
+func (t transport) dialer() *net.Dialer {
+	if t.owner == "" || UserIsAdmin(t.owner) {
+		return sourcehooks.NetworkDialer()
+	}
+	return sourcehooks.RecordDialer()
 }
 
 // send makes req through the governed path: with the connection's secret,
@@ -51,7 +66,7 @@ func (t transport) send(req ToolCallRequest) (string, error) {
 	case cred != nil:
 		return Secure().DispatchConnection(t.sess, *cred, req)
 	}
-	return Secure().DispatchHostScoped(t.sess, t.p.BaseURL, req)
+	return Secure().DispatchHostScoped(t.sess, t.p.BaseURL, t.owner, req)
 }
 
 // connection is the credential the connection's calls go through, when they
@@ -332,6 +347,9 @@ func (t transport) raw(ctx context.Context, rawURL, method string, body io.Reade
 		return Secure().OpenConnectionStream(t.sess, *cred, StreamRequest{URL: rawURL, Method: method, Headers: headers, Body: body, Timeout: timeout})
 	case t.sameHost(rawURL):
 		client := sourcehooks.NewBoundedHTTPClient()
+		if tr := sourcehooks.BaseTransport(client.Transport); tr != nil {
+			tr.DialContext = t.dialer().DialContext
+		}
 		// A speech request says how long to wait for the first byte (learned
 		// from the server's recent answers, or the full wait on a retry) in
 		// place of the general time to first byte.

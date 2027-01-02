@@ -130,7 +130,13 @@ func (h remoteMCPHandler) probe(ctx context.Context, c Connector) (string, error
 	if err != nil {
 		return "", err
 	}
-	msg, err := MCP().Test(ctx, h.serverConfig(c, s), "")
+	cfg := h.serverConfig(c, s)
+	if !c.Approved {
+		// A draft's address is its author's choice alone: it reaches what
+		// they may (MCPServerConfig.httpClient).
+		cfg.draftedBy = c.Owner
+	}
+	msg, err := MCP().Test(ctx, cfg, "")
 	switch {
 	case err == nil:
 		return msg, nil

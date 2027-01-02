@@ -116,6 +116,13 @@ type SecureCredential struct {
 	// call (ConnectionSignIn.Credential): its secret is the connection's, kept in
 	// its own space, so there is no stored record to ask who may use it.
 	connection string
+	// madeBy is the person who set up what a credential made for one call
+	// stands for (a connection's connector, ConnectionSignIn.MadeBy;
+	// DispatchHostScoped's), whose reach its calls go with (reachOwner). Such
+	// a credential has no Owner, and no owner reads as the deployment's own,
+	// so without this a connector somebody who is not an administrator made
+	// reached the machine gohort runs on. Unexported: never stored.
+	madeBy string
 	// appLend marks the in-memory copy of an owner's credential lent to the
 	// person an app run is for (appLent): never stored. appOwnOnly holds it
 	// to the person's own account, reads included ("own").
@@ -2659,7 +2666,7 @@ func (s *SecureAPI) DispatchToolCallRequest(sess *ToolSession, r ToolCallRequest
 // the LAN, which the public-only no_auth path refuses). The same governed
 // path as a credential's call, so Private mode, the audit and the response
 // limits apply. r.Credential is ignored.
-func (s *SecureAPI) DispatchHostScoped(sess *ToolSession, scope string, r ToolCallRequest) (string, error) {
+func (s *SecureAPI) DispatchHostScoped(sess *ToolSession, scope, madeBy string, r ToolCallRequest) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(scope))
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return "", fmt.Errorf("a host-scoped call needs an http(s) scope URL, got %q", scope)
@@ -2669,6 +2676,7 @@ func (s *SecureAPI) DispatchHostScoped(sess *ToolSession, scope string, r ToolCa
 		Type:              SecureCredNone,
 		AllowedURLPattern: u.Scheme + "://" + u.Host + "/**",
 		Description:       "Unauthenticated dispatch, scoped to one approved service's host.",
+		madeBy:            madeBy,
 	}
 	args := map[string]any{"url": r.URL, "method": firstNonEmpty(r.Method, "GET")}
 	if r.PipeFollowing {
@@ -2978,6 +2986,15 @@ func credentialHosts(c SecureCredential) []string {
 // administrator's.
 func ownerReachesThisMachine(owner string) bool {
 	return owner == "" || UserIsAdmin(owner)
+}
+
+// reachOwner is whose reach c's calls go with: who set up the connection a
+// one-call credential stands for (madeBy), else its owner.
+func (c SecureCredential) reachOwner() string {
+	if c.madeBy != "" {
+		return c.madeBy
+	}
+	return c.Owner
 }
 
 // callerMayDispatch is WHO may spend this key, asked where every path meets.
@@ -3749,7 +3766,7 @@ func (ac *apiCall) client() bool {
 			return ac.exit("", fmt.Errorf("%w: on a turn for a person outside gohort, credential %q reaches public addresses only", err, c.Name))
 		}
 		ac.httpClient.Transport = NewPublicHTTPClient().Transport
-	} else if ownerReachesThisMachine(c.Owner) {
+	} else if ownerReachesThisMachine(c.reachOwner()) {
 		// Anywhere on this network or the internet but a metadata address.
 		ac.httpClient.Transport = sourcehooks.StripForwarding(sourcehooks.NetworkTransport())
 	} else {

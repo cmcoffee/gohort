@@ -634,3 +634,43 @@ func TestATokenAddressIsAClientCredentialsSecrets(t *testing.T) {
 		}
 	}
 }
+
+// A connection's calls reach what the person who set it up may: one made by
+// somebody who is not an administrator does not reach the machine gohort runs
+// on (where the test server is), and an administrator's, or the deployment's
+// (no owner), does. Before, a connection's calls had no owner, which read as
+// the deployment's own.
+func TestAConnectionsCallsReachWhatItsMakerMay(t *testing.T) {
+	world(t)
+	AuthDB().Set(AuthTable, "user:root", AuthUser{Username: "root", Admin: true})
+	AuthDB().Set(AuthTable, "user:alice", AuthUser{Username: "alice"})
+	srv, _ := keyServer(t)
+	keyless := embedSpec("m1")
+	keyless["provider"].(map[string]any)["auth"] = map[string]any{"none": true}
+	keyless["config"] = keyless["config"].([]any)[:2]
+	in := map[string]any{"texts": []string{"hi"}}
+	// Keyless (scoped to the service's host) and carrying the connection's
+	// own key: two credentials made for one call, both with the maker's reach.
+	for kind, m := range map[string]map[string]any{"keyless": keyless, "keyed": embedSpec("m1")} {
+		raw, _ := json.Marshal(m)
+		for suffix, owner := range map[string]string{"deployment": "", "root": "root", "alice": "alice"} {
+			name := "vec_" + kind + "_" + suffix
+			if err := SaveConnector(RootDB, Connector{Name: name, Kind: Kind, Spec: raw, Owner: owner}); err != nil {
+				t.Fatal(err)
+			}
+			c, _ := GetConnector(RootDB, name)
+			var secrets map[string]string
+			if kind == "keyed" {
+				secrets = map[string]string{"api_key": "sk-1"}
+			}
+			if err := SaveSettings(c, "embed.text", map[string]string{"endpoint": srv.URL + "/v1", "embed.text/model": "m"}, secrets); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Call(context.Background(), nil, name, "embed.text", in)
+			refused := err != nil && strings.Contains(err.Error(), "machine gohort runs on")
+			if refused != (owner == "alice") || (owner != "alice" && err != nil) {
+				t.Errorf("%s (made by %q): %v", name, owner, err)
+			}
+		}
+	}
+}

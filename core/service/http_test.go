@@ -209,3 +209,29 @@ func TestAVariableNamesOnlyAFileThisServerWrote(t *testing.T) {
 		}
 	}
 }
+
+// A keyless file call to the service's own host (transport.raw, outside the
+// governed dispatch) dials with the reach of whoever set the connection up:
+// not the machine gohort runs on for somebody who is not an administrator.
+// It had a client with no check on where it dialled at all.
+func TestAKeylessFileCallReachesWhatTheConnectionsMakerMay(t *testing.T) {
+	world(t)
+	AuthDB().Set(AuthTable, "user:root", AuthUser{Username: "root", Admin: true})
+	AuthDB().Set(AuthTable, "user:alice", AuthUser{Username: "alice"})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("file")) }))
+	defer srv.Close()
+	for _, owner := range []string{"", "root", "alice"} {
+		tr := transport{p: Provider{BaseURL: srv.URL}, owner: owner}
+		resp, done, err := tr.raw(context.Background(), srv.URL+"/f", "GET", nil, "")
+		if err == nil {
+			if done != nil {
+				done(0)
+			}
+			resp.Body.Close()
+		}
+		refused := err != nil && strings.Contains(err.Error(), "machine gohort runs on")
+		if refused != (owner == "alice") || (owner != "alice" && err != nil) {
+			t.Errorf("made by %q: %v", owner, err)
+		}
+	}
+}

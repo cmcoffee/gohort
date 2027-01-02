@@ -297,3 +297,25 @@ func TestAppChatSendsTakeWhatChatTakes(t *testing.T) {
 		t.Errorf("found %d capped chat sends; CodeWriter's and co-author's are two", checked)
 	}
 }
+
+// Every connection to a remote MCP server names the client it dials through,
+// which checks the address actually dialled (MCPServerConfig.httpClient, the
+// personal servers' own). Left out, the MCP client falls back to a bare
+// http.Client with no check at all: a draft connector's test reached the
+// machine gohort runs on and the cloud metadata address (0.9.1444).
+func TestEveryMCPConnectionNamesACheckedClient(t *testing.T) {
+	opts := regexp.MustCompile(`mcpclient\.HTTPOptions\{`)
+	found := 0
+	serverSources(t, false, func(path, src string) {
+		for _, at := range opts.FindAllStringIndex(src, -1) {
+			found++
+			end := strings.Index(src[at[1]:], "}")
+			if end < 0 || !strings.Contains(src[at[1]:at[1]+end], "Client:") {
+				t.Errorf("%s:%d: an MCP connection with no Client: it dials with no check on where", path, strings.Count(src[:at[0]], "\n")+1)
+			}
+		}
+	})
+	if found < 3 {
+		t.Errorf("found %d MCP connections, expected at least 3: has the client moved?", found)
+	}
+}

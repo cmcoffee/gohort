@@ -3981,3 +3981,34 @@ func TestATypedCredentialNameIsMadeIntoOne(t *testing.T) {
 		t.Errorf("someone else's record kept bob's typed name: %q", got)
 	}
 }
+
+// A call a connection makes goes with the reach of whoever set the connection
+// up: a credential made for one call (keyless, scoped to the service's host,
+// or carrying the connection's own key) has no owner, and no owner read as
+// the deployment's own, so a connection somebody who is not an administrator
+// made reached the machine gohort runs on. Now it does not; an
+// administrator's, or one with no maker named, still does.
+func TestAConnectionReachesWhatItsMakerMay(t *testing.T) {
+	s := reachFixture(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{}`)) }))
+	defer srv.Close()
+	sess := &ToolSession{Username: "alice"}
+	for _, by := range []string{"", "root"} {
+		if _, err := s.DispatchHostScoped(sess, srv.URL, by, ToolCallRequest{URL: srv.URL + "/x"}); err != nil {
+			t.Errorf("a keyless call of a connection made by %q: %v", by, err)
+		}
+	}
+	if _, err := s.DispatchHostScoped(sess, srv.URL, "alice", ToolCallRequest{URL: srv.URL + "/x"}); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+		t.Errorf("a keyless call of alice's connection reached this machine: %v", err)
+	}
+	for _, by := range []string{"root", "alice"} {
+		cred, err := ConnectionSignIn{Name: "svc", Send: "bearer", Secret: "k", Addresses: []string{srv.URL}, MadeBy: by}.Credential()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.DispatchConnection(sess, cred, ToolCallRequest{URL: srv.URL + "/x"})
+		if refused := err != nil && strings.Contains(err.Error(), "machine gohort runs on"); refused != (by == "alice") {
+			t.Errorf("a keyed call of a connection made by %s: %v", by, err)
+		}
+	}
+}

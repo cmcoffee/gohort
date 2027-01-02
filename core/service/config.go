@@ -770,6 +770,7 @@ func settledFor(ctx context.Context, name string, s Spec) (Spec, error) {
 	}
 	typed, _ := ctx.Value(secretsKey{}).(map[string]string)
 	out.auth = out.resolveSecret(c, typed)
+	out.owner = c.Owner
 	return out, nil
 }
 
@@ -859,7 +860,7 @@ func (s Spec) resolveSecret(c Connector, typed map[string]string) *connectionAut
 		return &connectionAuth{err: fmt.Errorf("%s was drafted by %s, who is not an administrator: it does not sign as this machine. Give it an AWS key pair", c.Name, c.Owner)}
 	}
 	cred, err := ConnectionSignIn{Name: c.Name, Send: f.Send, Secret: value, Profile: profile,
-		Addresses: addrs, TokenURL: f.TokenURL, Scope: f.Scope}.Credential()
+		Addresses: addrs, TokenURL: f.TokenURL, Scope: f.Scope, MadeBy: c.Owner}.Credential()
 	return &connectionAuth{cred: cred, err: err}
 }
 

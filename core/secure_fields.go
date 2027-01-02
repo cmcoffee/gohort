@@ -1088,7 +1088,7 @@ func (h *SandboxHook) relayCredential(conn net.Conn, br *bufio.Reader, req *http
 	ctx, cancel := context.WithTimeout(baseCtx, relayTunnelMax)
 	defer cancel()
 	dctx, dcancel := context.WithTimeout(ctx, credConnHandshake)
-	raw, err := credConnDial(dctx, addr, !sec.reachesInternal(cred), ownerReachesThisMachine(cred.Owner))
+	raw, err := credConnDial(dctx, addr, !sec.reachesInternal(cred), ownerReachesThisMachine(cred.reachOwner()))
 	dcancel()
 	if err != nil {
 		Log("[hook/connect] %q: could not reach %s: %v", cred.Name, addr, err)

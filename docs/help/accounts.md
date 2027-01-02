@@ -19,6 +19,7 @@ Your agents can use services on your behalf: an API, an MCP server, a messaging 
 
 - Keys are stored for you and never shown to an agent.
 - A key's address can be on the internet or on your network, but not the machine gohort itself runs on (localhost, 127.0.0.1): only an administrator's may be there. Use the machine's address on your network, or ask an administrator to add it.
+- The same goes for a connection or an MCP server you set up: its calls, and its test, reach the internet and your network, not the machine gohort runs on. Once an administrator approves an MCP server, it may be there.
 - If someone shared an agent with you that uses their account, connecting your own here makes its calls go out as you.
 - An MCP server an administrator added may say an administrator connects it first. That happens once, on a site with no External URL: ask an administrator to press **Connect** on it in **Admin › MCP Servers**, then connect yours.
 

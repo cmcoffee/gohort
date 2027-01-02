@@ -40,6 +40,9 @@ type Spec struct {
 	// is asked for; and how its calls carry the connection's secret.
 	missing map[string][]string
 	auth    *connectionAuth
+	// owner is who set up the connection (its connector's Owner): its calls
+	// reach what that person may (transport.dialer, DispatchHostScoped).
+	owner string
 }
 
 // Provider is how gohort talks to the service.

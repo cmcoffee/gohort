@@ -30,6 +30,7 @@ import (
 
 	"github.com/cmcoffee/gohort/core/appreach"
 	"github.com/cmcoffee/gohort/core/internal/mcpclient"
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 	"github.com/cmcoffee/gohort/core/textutil"
 )
 
@@ -148,6 +149,26 @@ type MCPServerConfig struct {
 	// line. Switching takes effect on the next turn, and an agent listing the
 	// tools in the other shape keeps them (RedirectedTool).
 	OneTool bool `json:"one_tool,omitempty"`
+
+	// draftedBy is who drafted the connector being tested, for a test of a
+	// draft nobody has approved yet (remoteMCPHandler.probe). Its address was
+	// chosen by that person alone, so it reaches what they may (httpClient).
+	// Unexported: never stored, and never set for a server an administrator
+	// saved or approved.
+	draftedBy string
+}
+
+// httpClient is what a connection to c's server goes through, checked on the
+// address actually dialled, redirects and names that resolve inward
+// included: never a cloud metadata address, and not the machine gohort runs
+// on for a draft somebody who is not an administrator made. A server an
+// administrator saved or approved may be on this machine. A proxy from the
+// environment is kept, as before; what it dials is its own.
+func (c MCPServerConfig) httpClient() *http.Client {
+	if c.draftedBy != "" && !UserIsAdmin(c.draftedBy) {
+		return &http.Client{Transport: sourcehooks.StripForwarding(sourcehooks.RecordTransport())}
+	}
+	return &http.Client{Transport: sourcehooks.StripForwarding(sourcehooks.NetworkTransport())}
 }
 
 // mcpConn is a live connection to one server plus the tools it reported.
@@ -607,7 +628,7 @@ func (m *MCPManager) connect(cfg MCPServerConfig) (*mcpConn, error) {
 // user is whose connection it is, "" for a shared one; it only names the
 // connection in the line a slow connect logs.
 func (m *MCPManager) dialMCP(cfg MCPServerConfig, user string, auth mcpclient.Authorizer) (*mcpConn, error) {
-	tr := mcpclient.NewHTTPTransport(cfg.URL, mcpclient.HTTPOptions{Auth: auth})
+	tr := mcpclient.NewHTTPTransport(cfg.URL, mcpclient.HTTPOptions{Auth: auth, Client: cfg.httpClient()})
 	cl := mcpclient.New(tr)
 	ctx, cancel := context.WithTimeout(context.Background(), mcpHandshakeTimeout())
 	defer cancel()
@@ -1203,7 +1224,7 @@ func (m *MCPManager) Test(ctx context.Context, cfg MCPServerConfig, token string
 			return nil
 		}
 	}
-	cl := mcpclient.New(mcpclient.NewHTTPTransport(strings.TrimSpace(cfg.URL), mcpclient.HTTPOptions{Auth: auth}))
+	cl := mcpclient.New(mcpclient.NewHTTPTransport(strings.TrimSpace(cfg.URL), mcpclient.HTTPOptions{Auth: auth, Client: cfg.httpClient()}))
 	defer cl.Close()
 	ctx, cancel := context.WithTimeout(ctx, mcpHandshakeTimeout())
 	defer cancel()

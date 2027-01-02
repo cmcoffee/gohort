@@ -229,3 +229,33 @@ func TestANewConnectorCannotTakeAReservedName(t *testing.T) {
 		t.Errorf("one already saved under a reserved name: %v", err)
 	}
 }
+
+// A draft remote MCP connector's test connects with what its author may
+// reach: the test needs no approval, and its address is the author's choice
+// alone, so a draft by somebody who is not an administrator does not reach
+// the machine gohort runs on (where the test server is). An administrator's
+// draft does, and so does anybody's once an administrator has approved it.
+func TestADraftMCPConnectorsTestReachesWhatItsAuthorMay(t *testing.T) {
+	adb := &DBase{Store: kvlite.MemStore()}
+	adb.Set(AuthTable, "user:root", AuthUser{Username: "root", Admin: true})
+	adb.Set(AuthTable, "user:alice", AuthUser{Username: "alice"})
+	prev := AuthDB
+	AuthDB = func() Database { return adb }
+	t.Cleanup(func() { AuthDB = prev })
+	url := fakeMCPServer(t, false)
+	for _, tc := range []struct {
+		owner    string
+		approved bool
+		reaches  bool
+	}{{"alice", false, false}, {"root", false, true}, {"", false, true}, {"alice", true, true}} {
+		c := mcpConnector(url, "")
+		c.Owner, c.Approved = tc.owner, tc.approved
+		out, _, err := ProbeConnector(context.Background(), c)
+		if tc.reaches && (err != nil || !strings.Contains(out, "Calendar")) {
+			t.Errorf("owner %q approved=%v: %q %v", tc.owner, tc.approved, out, err)
+		}
+		if !tc.reaches && (err == nil || !strings.Contains(err.Error(), "machine gohort runs on")) {
+			t.Errorf("owner %q approved=%v reached this machine: %q %v", tc.owner, tc.approved, out, err)
+		}
+	}
+}
