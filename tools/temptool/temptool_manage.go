@@ -8,6 +8,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 // ----------------------------------------------------------------------
@@ -236,8 +237,15 @@ func (t *DeleteTempToolTool) RunWithSession(args map[string]any, sess *ToolSessi
 				continue
 			}
 			seen[f] = true
+			// A plain name in the workspace only, removed through no link out
+			// of it: the names come from the record, and an imported one
+			// carries whatever its bundle said.
+			if strings.ContainsAny(f, "/\\") || f == "." || f == ".." {
+				Debug("[temptool] script cleanup: skipping unsafe file name %q for tool %q", f, name)
+				continue
+			}
 			abs := filepath.Join(sess.WorkspaceDir, f)
-			if err := os.Remove(abs); err != nil && !os.IsNotExist(err) {
+			if err := safefile.RemoveIn(sess.WorkspaceDir, f); err != nil && !os.IsNotExist(err) {
 				Debug("[temptool] script cleanup: failed to unlink %s: %v", abs, err)
 			} else if err == nil {
 				Debug("[temptool] script cleanup: removed %s for tool %q", abs, name)

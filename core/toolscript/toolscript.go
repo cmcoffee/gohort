@@ -32,6 +32,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/netgate"
+	"github.com/cmcoffee/gohort/core/safefile"
 	"github.com/cmcoffee/gohort/core/sandbox"
 
 	"github.com/cmcoffee/gohort/core/textutil"
@@ -367,7 +368,8 @@ func scriptDir(sess *ToolSession) (string, func(), error) {
 	if err != nil {
 		return "", nil, fmt.Errorf("no folder to run the script in: %v", err)
 	}
-	return dir, func() { os.RemoveAll(dir) }, nil
+	// Removed through no link out of the workspace: the script ran in it.
+	return dir, func() { safefile.RemoveAllIn(base, dir) }, nil
 }
 
 func sortedNames(tools map[string]AgentToolDef) []string {

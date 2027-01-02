@@ -1910,3 +1910,23 @@ func TestAToolsSwitchesAreNotVersions(t *testing.T) {
 		t.Errorf("a long list reads %q", got)
 	}
 }
+
+// An imported tool's script file names must be plain file names: they are
+// joined onto the workspace to write the script and to remove it when the
+// tool is deleted, and a bundle can say anything.
+func TestAnImportedToolsScriptNameIsAPlainFileName(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	for _, bad := range []TempTool{
+		{Name: "t1", ScriptBody: "x", ScriptName: "../../opt/data.db"},
+		{Name: "t2", ScriptBody: "x", CanonicalScriptName: "sub/t2.sh"},
+		{Name: "t3", ScriptBody: "x", CanonicalScriptName: `..\t3.sh`},
+		{Name: "t4", ScriptBody: "x", ScriptName: ".."},
+	} {
+		if err := queuePendingTempTool(db, "alice", bad, "s1"); err == nil {
+			t.Errorf("%s: queued with script names %q / %q", bad.Name, bad.ScriptName, bad.CanonicalScriptName)
+		}
+	}
+	if err := queuePendingTempTool(db, "alice", TempTool{Name: "ok", ScriptBody: "x", CanonicalScriptName: "ok.sh", ScriptName: "ok.sh"}, "s1"); err != nil {
+		t.Errorf("a plain script name was refused: %v", err)
+	}
+}

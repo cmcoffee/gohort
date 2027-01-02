@@ -1134,6 +1134,15 @@ func QueuePendingTempToolScoped(db Database, username string, t TempTool, sessio
 	if why := (toolArtifact{}).importRefusal(t.Name); why != "" {
 		return errString(why)
 	}
+	// The script's file names are joined onto the workspace to write the
+	// script and to remove it when the tool is deleted. An imported record
+	// carries whatever its bundle says, so a path here would reach past the
+	// workspace ("../../" to the server's own files).
+	for _, n := range []string{t.ScriptName, t.CanonicalScriptName} {
+		if n != "" && !plainScriptName(n) {
+			return errString(fmt.Sprintf("the script file name %q must be a plain file name, with no folder in it", n))
+		}
+	}
 	tempToolPersistMu.Lock()
 	defer tempToolPersistMu.Unlock()
 	// Persistent-pool conflict is still an error: a tool the admin
@@ -3160,4 +3169,10 @@ func RestoreTempTool(db Database, username, name, ref string) (TempTool, error) 
 		return t, nil
 	}
 	return TempTool{}, errString("no tool of yours named " + name)
+}
+
+// plainScriptName reports whether n names a file directly in the workspace:
+// no folder separator, and not "." or "..".
+func plainScriptName(n string) bool {
+	return !strings.ContainsAny(n, "/\\") && n != "." && n != ".."
 }

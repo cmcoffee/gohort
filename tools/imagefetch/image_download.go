@@ -8,14 +8,13 @@ import (
 	_ "image/png"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/media"
+	"github.com/cmcoffee/gohort/core/safefile"
 	_ "golang.org/x/image/webp" // register the WebP decoder for image.Decode
 
 	"github.com/cmcoffee/gohort/core/textutil"
@@ -96,11 +95,9 @@ func downloadImageTo(rawURL string, sess *ToolSession) (string, error) {
 	}
 	ext := extForMime(ct)
 	name := "fetch-" + shortID() + ext
-	target := filepath.Join(wsDir, name)
-	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
-		return "", fmt.Errorf("create parent dir: %w", err)
-	}
-	if err := os.WriteFile(target, data, 0600); err != nil {
+	// Written under the workspace through no link out of it (safefile): a
+	// run in the sandbox can write the workspace, links included.
+	if err := safefile.WriteFileIn(wsDir, name, data, 0600); err != nil {
 		return "", fmt.Errorf("save image: %w", err)
 	}
 	Log("[imagefetch/fetch_image] fetched %d bytes from %s → %s", len(data), rawURL, name)

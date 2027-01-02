@@ -7,8 +7,6 @@ import (
 	"image/png"
 	"math"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strconv"
 	"time"
 
@@ -17,6 +15,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/media"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 func init() { RegisterChatTool(&ScreenshotPageTool{}) }
@@ -175,11 +174,9 @@ func (t *ScreenshotPageTool) RunWithSession(args map[string]any, sess *ToolSessi
 		return "", fmt.Errorf("session workspace unavailable: %w", err)
 	}
 	name := "screenshot-" + strconv.FormatInt(time.Now().UnixNano(), 36) + ".png"
-	savePath := filepath.Join(wsDir, name)
-	if err := os.MkdirAll(filepath.Dir(savePath), 0700); err != nil {
-		return "", fmt.Errorf("create parent dir: %w", err)
-	}
-	if err := os.WriteFile(savePath, data, 0600); err != nil {
+	// Written under the workspace through no link out of it (safefile): a
+	// run in the sandbox can write the workspace, links included.
+	if err := safefile.WriteFileIn(wsDir, name, data, 0600); err != nil {
 		return "", fmt.Errorf("save screenshot: %w", err)
 	}
 

@@ -26,6 +26,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appassets"
 	"github.com/cmcoffee/gohort/core/appdraft"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 // personTurn is the turn a person's own Install or Preview runs on: their
@@ -330,7 +331,7 @@ func (T *OrchestrateApp) RunBuilderOnAppFolder(ctx context.Context, task Builder
 		return out, fmt.Errorf("Builder's workspace already holds %s.app; a measure works only in a folder it puts there itself", slug)
 	}
 	if err := copyAppFolder(task.Folder, work); err != nil {
-		os.RemoveAll(work)
+		safefile.RemoveAllIn(ws, work)
 		return out, err
 	}
 	sessionID := "measure-" + UUIDv4()
@@ -345,7 +346,8 @@ func (T *OrchestrateApp) RunBuilderOnAppFolder(ctx context.Context, task Builder
 		DeleteAppOwned(user, slug)
 		DeleteAppSpec(user, slug)
 		deleteChatSession(udb, builder.ID, sessionID)
-		os.RemoveAll(work)
+		// Through no link out of the workspace: Builder's run wrote in it.
+		safefile.RemoveAllIn(ws, work)
 	}()
 
 	intake := map[string]string{"action": "Change", "kind": "App", "change": task.Request}

@@ -20,12 +20,12 @@ package orchestrate
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
+	"io"
 	"sort"
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 // maxHandoffFiles caps how many files ride one handoff. Builder reads these
@@ -180,22 +180,19 @@ func (t *chatTurn) collectHandoffFiles(names []string) ([]handoffFile, []string,
 			warn = append(warn, fmt.Sprintf("- %s: skipped (only %d files ride one handoff)", name, maxHandoffFiles))
 			continue
 		}
-		full := filepath.Join(dir, name)
-		info, serr := os.Stat(full)
-		if serr != nil || info.IsDir() {
-			warn = append(warn, fmt.Sprintf("- %s: not found in your workspace", name))
-			continue
-		}
-		data, rerr := os.ReadFile(full)
+		// Opened under the workspace, never through a link out of it: an
+		// agent can make a link in its workspace to anywhere on the machine
+		// (ln -s in its shell), and the server reads this, not the sandbox.
+		data, size, rerr := readHandoffFile(dir, name)
 		if rerr != nil {
-			warn = append(warn, fmt.Sprintf("- %s: unreadable (%v)", name, rerr))
+			warn = append(warn, fmt.Sprintf("- %s: not found in your workspace", name))
 			continue
 		}
 		if len(data) == 0 {
 			warn = append(warn, fmt.Sprintf("- %s: empty", name))
 			continue
 		}
-		f := handoffFile{name: name, size: info.Size(), preview: string(data)}
+		f := handoffFile{name: name, size: size, preview: string(data)}
 		if len(f.preview) > handoffPreviewBytes {
 			f.preview = f.preview[:handoffPreviewBytes]
 			f.truncated = true
@@ -203,4 +200,21 @@ func (t *chatTurn) collectHandoffFiles(names []string) ([]handoffFile, []string,
 		out = append(out, f)
 	}
 	return out, warn, nil
+}
+
+// readHandoffFile opens name under dir, through no link that leads out of it
+// (safefile.OpenIn), and reads what the brief inlines of it plus one byte, so
+// a cut is seen; size is the whole file's.
+func readHandoffFile(dir, name string) (data []byte, size int64, err error) {
+	f, err := safefile.OpenIn(dir, name)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
+	data, err = io.ReadAll(io.LimitReader(f, handoffPreviewBytes+1))
+	return data, info.Size(), err
 }

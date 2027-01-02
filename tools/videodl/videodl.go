@@ -33,6 +33,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 const (
@@ -184,11 +185,9 @@ func (t *DownloadVideoTool) RunWithSession(args map[string]any, sess *ToolSessio
 		return "", fmt.Errorf("session workspace unavailable: %w", err)
 	}
 	name := "video-" + strconv.FormatInt(time.Now().UnixNano(), 36) + ".mp4"
-	savePath := filepath.Join(wsDir, name)
-	if err := os.MkdirAll(filepath.Dir(savePath), 0700); err != nil {
-		return "", fmt.Errorf("create parent dir: %w", err)
-	}
-	if err := os.WriteFile(savePath, data, 0600); err != nil {
+	// Written under the workspace through no link out of it (safefile): a
+	// run in the sandbox can write the workspace, links included.
+	if err := safefile.WriteFileIn(wsDir, name, data, 0600); err != nil {
 		return "", fmt.Errorf("save video: %w", err)
 	}
 

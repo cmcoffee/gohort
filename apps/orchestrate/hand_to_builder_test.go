@@ -70,6 +70,41 @@ func TestCollectHandoffFilesRefusesPaths(t *testing.T) {
 	}
 }
 
+// A link in the workspace to a file outside it is not followed: the agent
+// can make one with its shell, and the server, not the sandbox, reads the
+// hand-off. A link to a file inside the workspace still hands over.
+func TestCollectHandoffFilesFollowsNoLinkOut(t *testing.T) {
+	user, dir := withWorkspace(t)
+	outside := filepath.Join(t.TempDir(), "secret.conf")
+	if err := os.WriteFile(outside, []byte("password = hunter2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "real.py", "x = 1")
+	if err := os.Symlink("real.py", filepath.Join(dir, "alias.py")); err != nil {
+		t.Fatal(err)
+	}
+	turn := &chatTurn{user: user}
+
+	files, warn, err := turn.collectHandoffFiles([]string{"notes.txt", "alias.py"})
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	for _, f := range files {
+		if strings.Contains(f.preview, "hunter2") {
+			t.Fatalf("a link out of the workspace handed over %q", f.preview)
+		}
+	}
+	if len(files) != 1 || files[0].name != "alias.py" || files[0].preview != "x = 1" {
+		t.Errorf("want only the link inside the workspace handed over, got %+v", files)
+	}
+	if len(warn) != 1 || !strings.Contains(warn[0], "notes.txt") {
+		t.Errorf("the refused link was not reported: %v", warn)
+	}
+}
+
 // Big files are previewed, not inlined whole — a large script would otherwise
 // crowd out the brief that explains it. The preview must say it's truncated so
 // Builder knows to read the file.

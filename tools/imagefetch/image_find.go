@@ -6,12 +6,11 @@ import (
 	_ "image/png"
 	"net/http"
 	"net/url"
-	"os"
 	"path"
-	"path/filepath"
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/safefile"
 	"github.com/cmcoffee/gohort/core/service"
 	"github.com/cmcoffee/gohort/tools/browser"
 	_ "golang.org/x/image/webp" // register the WebP decoder for image.Decode
@@ -101,11 +100,9 @@ func (t *FindImageTool) RunWithSession(args map[string]any, sess *ToolSession) (
 			return "", fmt.Errorf("session workspace unavailable: %w", err)
 		}
 		name := "find-" + shortID() + extForMime(http.DetectContentType(data))
-		target := filepath.Join(wsDir, name)
-		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
-			return "", fmt.Errorf("create parent dir: %w", err)
-		}
-		if err := os.WriteFile(target, data, 0600); err != nil {
+		// Written under the workspace through no link out of it (safefile):
+		// a run in the sandbox can write the workspace, links included.
+		if err := safefile.WriteFileIn(wsDir, name, data, 0600); err != nil {
 			return "", fmt.Errorf("save image: %w", err)
 		}
 		Log("[imagefetch/find_image] query=%q delivered %q (title: %q, source: %s)", query, name, meta.Title, meta.Source)

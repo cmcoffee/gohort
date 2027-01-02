@@ -116,19 +116,32 @@ func TestCookiesCarryTheirAttributes(t *testing.T) {
 // a link that is there when it looks, but a script running in the workspace
 // can swap a folder for one after, and a plain os call then follows it out
 // with the server's own access.
+//
+// A function is checked when it names a workspace in any of the ways the code
+// has: resolving a path in one, or taking the folder (EnsureWorkspaceDir, a
+// session's WorkspaceDir, a turn's or agent's workspace). Checking only the
+// first let the Builder hand-off read through a link the agent made in its
+// folder to any file on the machine (0.9.1443).
 func TestWorkspacePathsAreUsedThroughSafefile(t *testing.T) {
-	// Functions that resolve a workspace path and also use os on paths that
-	// are not in a workspace.
+	// Functions that name a workspace and also use os on paths that are not
+	// in one.
 	notWorkspace := map[string]string{
 		"core/service/media.go: func (t *musicTool) RunWithSession":             "os calls are on the connector's own temp file",
 		"core/service/media_tool.go: func (t *mediaTool) RunWithSession":        "os calls are on the connector's own temp files",
 		"tools/temptool/dispatch.go: func (sd *shellDispatch) prepareWorkspace": "a fresh run folder of the server's, before any script runs in it",
+		"core/peer_images.go: func HandlePeerImageRender":                       "reads and removes the file the image backend just rendered, a path of the server's",
+		"tools/imagefetch/image_generate.go: func saveImageResultRef":           "reads and removes the file the image backend just rendered, a path of the server's",
+		"core/workspace.go: func EnsureWorkspaceDir":                            "makes the workspace folder itself, under the server's workspaces root",
+		"core/workspace_agent.go: func EnsureAgentWorkspaceDir":                 "makes the workspace folder itself, under the server's workspaces root",
+		"core/workspace_managed.go: func ManagedWorkspaceDir":                   "makes the workspace folder itself, under the server's workspaces root",
+		"core/workspace_managed.go: func DeleteManagedWorkspace":                "removes the whole workspace folder, by the path the server computes for it",
 	}
 	plain := regexp.MustCompile(`\bos\.(WriteFile|Create|OpenFile|Open|ReadFile|Remove|RemoveAll|Rename|MkdirAll|Mkdir|Symlink|Link|Chmod|Truncate)\(`)
 	fnStart := regexp.MustCompile(`(?m)^func `)
+	wsMark := regexp.MustCompile(`ResolveWorkspacePath\(|Ensure(Agent|Session)?Workspace(Dir)?\(|ManagedWorkspaceDir\(|\.WorkspaceDir\b|\b(turn|agent|family|delegated|Inherited)Workspace\(`)
 	seen := map[string]bool{}
 	serverSources(t, false, func(path, src string) {
-		if strings.HasPrefix(path, "core/safefile/") || !strings.Contains(src, "ResolveWorkspacePath(") {
+		if strings.HasPrefix(path, "core/safefile/") || !wsMark.MatchString(src) {
 			return
 		}
 		starts := fnStart.FindAllStringIndex(src, -1)
@@ -138,7 +151,7 @@ func TestWorkspacePathsAreUsedThroughSafefile(t *testing.T) {
 				end = starts[i+1][0]
 			}
 			fn := src[s[0]:end]
-			if !strings.Contains(fn, "ResolveWorkspacePath(") {
+			if !wsMark.MatchString(fn) {
 				continue
 			}
 			m := plain.FindStringIndex(fn)

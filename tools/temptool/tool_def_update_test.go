@@ -1,6 +1,8 @@
 package temptool
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -131,5 +133,46 @@ func TestADeleteSaysWhoLosesTheTool(t *testing.T) {
 	out, _ = deleteGrouped(map[string]any{"name": "spare"}, sess)
 	if strings.Contains(out, "no longer do") || strings.Contains(details[1], "would lose it") {
 		t.Errorf("a tool nobody had names nobody: %q / %s", details[1], out)
+	}
+}
+
+// Deleting a tool removes its script from the workspace, by the file names
+// its record holds. A record imported from a bundle holds whatever the bundle
+// said, so a name with a folder in it is skipped, never joined onto the
+// workspace and removed: "../" would reach the server's own files. A plain
+// name still goes.
+func TestADeleteRemovesNoFileOutsideTheWorkspace(t *testing.T) {
+	root := t.TempDir()
+	ws := filepath.Join(root, "ws")
+	if err := os.Mkdir(ws, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(root, "victim.db")
+	if err := os.WriteFile(victim, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(ws, "plain_tool.sh")
+	if err := os.WriteFile(script, []byte("echo hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sess := &ToolSession{
+		Username: "alice", ChatSessionID: "s1",
+		WorkspaceDir: ws, DB: &DBase{Store: kvlite.MemStore()},
+		ApproveChange: func(kind, name, detail string, op ChangeOp) string { return "" },
+	}
+	sess.TempTools = []*TempTool{
+		{Name: "crafted", Mode: TempToolModeShell, ScriptBody: "echo hi", ScriptName: "../victim.db", CanonicalScriptName: "../victim.db"},
+		{Name: "plain", Mode: TempToolModeShell, ScriptBody: "echo hi", CanonicalScriptName: "plain_tool.sh"},
+	}
+	for _, n := range []string{"crafted", "plain"} {
+		if _, err := deleteGrouped(map[string]any{"name": n}, sess); err != nil {
+			t.Fatalf("delete %s: %v", n, err)
+		}
+	}
+	if _, err := os.Stat(victim); err != nil {
+		t.Errorf("a file outside the workspace was removed: %v", err)
+	}
+	if _, err := os.Stat(script); !os.IsNotExist(err) {
+		t.Errorf("the plain tool's script should be removed: %v", err)
 	}
 }
