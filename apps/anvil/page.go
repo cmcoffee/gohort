@@ -478,6 +478,9 @@ func (T *Anvil) handleProjectSettingsPage(w http.ResponseWriter, r *http.Request
 	if p.Source == sourceApp {
 		form.Fields = append(form.Fields, appProjectFields()...)
 		sub = "Your app " + p.AppSlug + ", as its files. Preview shows your changes to you alone; Install puts them live, through the app's checks."
+		if p.maintainsApp() {
+			sub = p.appOwner() + "'s app " + p.AppSlug + ", which you maintain, as its files. Preview shows your changes to you alone; Install puts them live, through the app's checks. An install takes its sections, wording, layout, notes and checks; its scripts, page code, assets and settings stay " + p.appOwner() + "'s, and a change to them is refused naming it."
+		}
 	}
 
 	// Actions that DO something rather than save something, kept out of the

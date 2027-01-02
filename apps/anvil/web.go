@@ -342,9 +342,9 @@ func (T *Anvil) saveProjectForm(c *jsonapi.Call, in Project) (any, error) {
 	}
 	// Where a project came from is the server's to say. A checkout made
 	// from a bundle has no address, and keeps the branch it was made from.
-	in.Source, in.BundleName, in.Unpack, in.UnpackError, in.AppSlug = "", "", "", "", ""
+	in.Source, in.BundleName, in.Unpack, in.UnpackError, in.AppSlug, in.AppOwner = "", "", "", "", "", ""
 	if updating {
-		in.Source, in.BundleName, in.Unpack, in.UnpackError, in.AppSlug = existing.Source, existing.BundleName, existing.Unpack, existing.UnpackError, existing.AppSlug
+		in.Source, in.BundleName, in.Unpack, in.UnpackError, in.AppSlug, in.AppOwner = existing.Source, existing.BundleName, existing.Unpack, existing.UnpackError, existing.AppSlug, existing.AppOwner
 	}
 	// A checkout from a bundle or of an app has no address, and keeps the
 	// branch it was made with.

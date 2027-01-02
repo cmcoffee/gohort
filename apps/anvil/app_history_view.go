@@ -22,7 +22,9 @@ func (T *Anvil) handleAppHistory(c *jsonapi.Call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	list, err := orchestrate.AppHistoryLog(c.User, p.AppSlug, 0)
+	// An app the person maintains: its owner's history, which holds only the
+	// app's code, all of it theirs to read already.
+	list, err := orchestrate.AppHistoryLog(p.appOwner(), p.AppSlug, 0)
 	if errors.Is(err, orchestrate.ErrNoAppHistory) {
 		return map[string]any{"commits": []orchestrate.AppCommit{}, "none": err.Error()}, nil
 	}
@@ -33,7 +35,7 @@ func (T *Anvil) handleAppHistory(c *jsonapi.Call) (any, error) {
 	// Work live and not in the history yet (an install that left the app
 	// not working): said above the versions, the newest then offered to go
 	// back to.
-	if w, ok := orchestrate.AppHistoryWaiting(c.User, p.AppSlug); ok {
+	if w, ok := orchestrate.AppHistoryWaiting(p.appOwner(), p.AppSlug); ok {
 		out["waiting"] = w
 	}
 	return out, nil
@@ -45,7 +47,7 @@ func (T *Anvil) handleAppHistoryDiff(c *jsonapi.Call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	diff, err := orchestrate.AppHistoryDiff(c.User, p.AppSlug, c.R.URL.Query().Get("commit"))
+	diff, err := orchestrate.AppHistoryDiff(p.appOwner(), p.AppSlug, c.R.URL.Query().Get("commit"))
 	if err != nil {
 		return nil, jsonapi.BadRequest(err.Error())
 	}
@@ -62,6 +64,11 @@ func (T *Anvil) handleAppHistoryRestore(c *jsonapi.Call, body struct {
 	if err != nil {
 		return nil, err
 	}
+	// Going back a version can undo the owner's own change, scripts and
+	// page code included: it is the owner's (docs/design/app-maintainers.md).
+	if p.maintainsApp() {
+		return nil, jsonapi.Forbidden("going back to an earlier version of " + p.AppSlug + " is " + p.appOwner() + "'s: ask them, or change it back here and install")
+	}
 	o, err := appHost()
 	if err != nil {
 		return nil, jsonapi.Status(503, err.Error())
@@ -75,7 +82,7 @@ func (T *Anvil) handleAppHistoryRestore(c *jsonapi.Call, body struct {
 	if err != nil {
 		return nil, jsonapi.Status(409, err.Error())
 	}
-	if _, err := takeAppChanges(c.R.Context(), c.User, p.AppSlug, base); err != nil {
+	if _, err := appCheckoutOf(p, c.User, base).take(c.R.Context()); err != nil {
 		Log("[anvil] %s/%s went back a version, but the checkout could not take it: %v", c.User, p.AppSlug, err)
 		msg += " This project's files still hold your work from before; its next Install brings the two together: " + err.Error()
 	}

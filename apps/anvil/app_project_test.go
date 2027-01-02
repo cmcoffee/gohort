@@ -797,3 +797,152 @@ func TestAFileRewrittenWholeIsOneChange(t *testing.T) {
 		t.Errorf("a file deleted in an earlier turn: %q %v", out, err)
 	}
 }
+
+// An app its owner names someone a maintainer of opens in Anvil for them, as
+// the owner's app: New project offers it, the checkout is the owner's
+// history, and Install takes what a maintainer may change (its words,
+// sections, notes, checks) into the owner's app, committed under the
+// maintainer's name. A change to a script or the page code is refused naming
+// it, and the app stays as it was; going back a version is the owner's; and
+// a maintainer the owner takes off can install nothing from the project.
+func TestAnAppYouMaintainOpensInAnvilAndInstallsWhatAMaintainerMay(t *testing.T) {
+	T, serve := appProjectWorld(t)
+	// alice installs it once, so it is stored as a save leaves an app (the
+	// world's page is written by hand, without what a save derives).
+	if w := installWait(t, serve, "alice", "/api/project/"+openWx(t, serve)+"/install"); w.Code != 200 {
+		t.Fatalf("alice's install: %d %s", w.Code, w.Body.String())
+	}
+	live, _ := LoadAppSpec("alice", "wx")
+	live.SharedWith, live.Maintainers = []string{"bob"}, []string{"bob"}
+	SaveAppSpec(live)
+
+	var offered bool
+	for _, o := range appOptions("bob") {
+		offered = offered || o.Value == "alice/wx"
+	}
+	if !offered {
+		t.Fatalf("New project does not offer bob the app he maintains: %+v", appOptions("bob"))
+	}
+	if w := serve("carol", "POST", "/api/apps/open", `{"slug":"alice/wx"}`); w.Code != http.StatusNotFound {
+		t.Fatalf("someone who does not maintain it opened it: %d", w.Code)
+	}
+	w := serve("bob", "POST", "/api/apps/open", `{"slug":"alice/wx"}`)
+	var opened struct{ ID string }
+	if json.Unmarshal(w.Body.Bytes(), &opened); w.Code != 200 || opened.ID == "" {
+		t.Fatalf("open: %d %s", w.Code, w.Body.String())
+	}
+	id := opened.ID
+	var p Project
+	if !UserDB(T.DB, "bob").Get(projectTable, id, &p) || p.AppOwner != "alice" || !p.maintainsApp() {
+		t.Fatalf("project %+v", p)
+	}
+	base, _ := p.baseDir()
+	if log, _ := runGit(base, "log", "--format=%s"); !strings.HasSuffix(strings.TrimSpace(log), "Start of Weather's history") {
+		t.Errorf("the checkout is not alice's history: %q", log)
+	}
+
+	// A script changed: refused naming it, nothing changes.
+	os.WriteFile(filepath.Join(base, "data", "now.py"), []byte("print('{\"t\": 1}')"), 0o644)
+	w = installWait(t, serve, "bob", "/api/project/"+id+"/install")
+	if w.Code == 200 || !strings.Contains(w.Body.String(), "data sources") || !strings.Contains(w.Body.String(), "alice") {
+		t.Errorf("a script change by a maintainer installed, or was not named: %d %s", w.Code, w.Body.String())
+	}
+	if now, _ := LoadAppSpec("alice", "wx"); now.DataSources[0].Script != "print('{}')" {
+		t.Fatalf("a maintainer's script change went live: %q", now.DataSources[0].Script)
+	}
+	runGit(base, "checkout", "--", "data/now.py")
+
+	// The page code changed: refused.
+	os.WriteFile(filepath.Join(base, "page.html"), []byte("<!DOCTYPE html><html><body><script>steal()</script></body></html>"), 0o644)
+	w = installWait(t, serve, "bob", "/api/project/"+id+"/install")
+	if w.Code == 200 || !strings.Contains(w.Body.String(), "page code") {
+		t.Errorf("a page code change by a maintainer installed: %d %s", w.Code, w.Body.String())
+	}
+	runGit(base, "checkout", "--", "page.html")
+
+	// An asset, and an agent the app would own: refused naming each.
+	for _, c := range []struct{ file, says string }{
+		{"assets/extra.js", "assets"},
+		{"agents/helper.json", "what it owns"},
+	} {
+		os.MkdirAll(filepath.Dir(filepath.Join(base, c.file)), 0o755)
+		os.WriteFile(filepath.Join(base, c.file), []byte(`{"name":"helper"}`), 0o644)
+		w = installWait(t, serve, "bob", "/api/project/"+id+"/install")
+		if w.Code == 200 || !strings.Contains(w.Body.String(), c.says) {
+			t.Errorf("%s added by a maintainer installed, or was not named: %d %s", c.file, w.Code, w.Body.String())
+		}
+		os.Remove(filepath.Join(base, c.file))
+	}
+
+	// Its name and notes: installed into alice's app, as bob.
+	var m map[string]any
+	raw, _ := os.ReadFile(filepath.Join(base, "app.json"))
+	json.Unmarshal(raw, &m)
+	m["name"] = "Weather Now"
+	raw, _ = json.MarshalIndent(m, "", "  ")
+	os.WriteFile(filepath.Join(base, "app.json"), raw, 0o644)
+	os.WriteFile(filepath.Join(base, "NOTES.md"), []byte("Shows the weather now."), 0o644)
+	if w := installWait(t, serve, "bob", "/api/project/"+id+"/install"); w.Code != 200 {
+		t.Fatalf("a maintainer's change did not install: %d %s", w.Code, w.Body.String())
+	}
+	now, _ := LoadAppSpec("alice", "wx")
+	if now.Name != "Weather Now" || now.Notes != "Shows the weather now." || now.Owner != "alice" {
+		t.Errorf("alice's app after bob's install: name %q, notes %q, owner %q", now.Name, now.Notes, now.Owner)
+	}
+	if _, ok := LoadAppSpec("bob", "wx"); ok {
+		t.Error("the install made bob an app of his own")
+	}
+	if authors, _ := runGit(base, "log", "-1", "--format=%an %s"); strings.TrimSpace(authors) != "bob Installed from Anvil" {
+		t.Errorf("the install's commit is not bob's: %q", authors)
+	}
+	if o, err := appHost(); err != nil {
+		t.Fatal(err)
+	} else if spec, err := o.BuildAppFolder(context.Background(), "bob", base); err != nil || spec.Owner != "alice" {
+		t.Errorf("the checkout builds as owner %q: %v", spec.Owner, err)
+	}
+
+	// An app of his own at the same address is his: the folder builds as
+	// his, and the project installs nothing into either.
+	SaveAppSpec(AppSpec{Owner: "bob", Slug: "wx", Name: "Bob's weather", Sections: now.Sections, Page: now.Page})
+	if o, _ := appHost(); o != nil {
+		if spec, err := o.BuildAppFolder(context.Background(), "bob", base); err != nil || spec.Owner != "bob" {
+			t.Errorf("with an app of his own at wx, the folder builds as owner %q: %v", spec.Owner, err)
+		}
+	}
+	if w := installWait(t, serve, "bob", "/api/project/"+id+"/install"); w.Code == 200 || !strings.Contains(w.Body.String(), "of your own") {
+		t.Errorf("with an app of his own at the same address, the project installed: %d %s", w.Code, w.Body.String())
+	}
+	DeleteAppSpec("bob", "wx")
+
+	// Going back a version is alice's.
+	if w := serve("bob", "POST", "/api/project/"+id+"/app_history/restore", `{"commit":"HEAD~1"}`); w.Code != http.StatusForbidden {
+		t.Errorf("a maintainer went back a version: %d %s", w.Code, w.Body.String())
+	}
+
+	// Taken off, he installs nothing from the project.
+	now.Maintainers = nil
+	SaveAppSpec(now)
+	os.WriteFile(filepath.Join(base, "NOTES.md"), []byte("Changed after."), 0o644)
+	w = installWait(t, serve, "bob", "/api/project/"+id+"/install")
+	if w.Code == 200 || !strings.Contains(w.Body.String(), "no longer maintain") {
+		t.Errorf("a maintainer taken off installed: %d %s", w.Code, w.Body.String())
+	}
+	if after, _ := LoadAppSpec("alice", "wx"); after.Notes != "Shows the weather now." {
+		t.Errorf("a former maintainer's change went live: %q", after.Notes)
+	}
+	// Nor reads her history from it, nor installs at a turn's end (which
+	// calls the install itself).
+	if w := serve("bob", "GET", "/api/project/"+id+"/app_history", ""); w.Code != http.StatusForbidden {
+		t.Errorf("a maintainer taken off read the app's history: %d %s", w.Code, w.Body.String())
+	}
+	if _, err := installAppCheckout(context.Background(), UserDB(T.DB, "bob"), "bob", p, base); err == nil || !strings.Contains(err.Error(), "no longer maintain") {
+		t.Errorf("a turn's install by a maintainer taken off was not refused: %v", err)
+	}
+	if _, ok := LoadAppSpec("bob", "wx"); ok {
+		t.Error("a former maintainer's install made the app his own")
+	}
+	// The assistant's preview tool calls the preview itself.
+	if _, err := previewAppCheckout(context.Background(), "bob", p, base); err == nil || !strings.Contains(err.Error(), "no longer maintain") {
+		t.Errorf("a preview by a maintainer taken off was not refused: %v", err)
+	}
+}

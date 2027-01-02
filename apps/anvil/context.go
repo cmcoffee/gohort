@@ -61,6 +61,10 @@ func (T *Anvil) projectContext(p Project, base string) string {
 		b.WriteString("A checkout made from a git bundle its owner brought. Your changes reach nobody else until the owner publishes them, which only they do: you do not push.\n" + commitNote)
 	case p.Kind == KindClone && p.Source == sourceApp:
 		fmt.Fprintf(&b, "The files of the owner's app %s. Your changes reach nobody until the owner installs them.\n", p.AppSlug)
+		if p.maintainsApp() {
+			// Unsaid, the assistant changes a script and the install refuses it.
+			fmt.Fprintf(&b, "The app is %s's; the person maintains it for them. An install takes only what a maintainer changes: app.json's name, description, sections and layout, NOTES.md and checks.json. Its scripts (data/, actions/, lib/), any page code (page.html and HTML in sections), assets/, its settings and what it owns stay %s's: do not change them; an install that does is refused naming the file. When a change needs one of them, say so and suggest the person ask %s.\n", p.appOwner(), p.appOwner(), p.appOwner())
+		}
 		// The page's whole backend is window.app. Unsaid, the agent searched
 		// the web for it and guessed a call that does not exist.
 		b.WriteString(apppage.Database + "\n\n")

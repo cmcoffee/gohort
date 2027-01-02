@@ -38,12 +38,25 @@ const anvilVia = "Anvil"
 // history.
 const appHistoryRef = "refs/remotes/app/" + orchestrate.AppHistoryBranch
 
-// appHistoryBundle writes user's app slug's history to a bundle file the
-// sandbox can be handed, and returns it with a function that removes it.
-// Beside the person's uploads, not in /tmp, which the sandbox has its own of.
-// keepOwn leaves the person's waiting saves from Anvil uncommitted: they are
-// the checkout's own work, already in it.
-func appHistoryBundle(user, slug string, keepOwn bool) (string, func(), error) {
+// appCheckout is a checkout of an app's history: the person working in it,
+// the app's owner (the person, for an app of their own; its owner, for one
+// they maintain), the app, and the checkout's folder.
+type appCheckout struct {
+	user, owner, slug, base string
+}
+
+// appCheckoutOf is p's checkout at base, worked in by user.
+func appCheckoutOf(p Project, user, base string) appCheckout {
+	return appCheckout{user: user, owner: p.appOwner(), slug: p.AppSlug, base: base}
+}
+
+// bundle writes the app's history to a bundle file the sandbox can be
+// handed, and returns it with a function that removes it. Beside the
+// person's uploads, not in /tmp, which the sandbox has its own of. keepOwn
+// leaves the person's waiting saves from Anvil uncommitted: they are the
+// checkout's own work, already in it.
+func (a appCheckout) bundle(keepOwn bool) (string, func(), error) {
+	user, slug := a.user, a.slug
 	up, err := uploadsDir(user)
 	if err != nil {
 		return "", nil, err
@@ -61,17 +74,18 @@ func appHistoryBundle(user, slug string, keepOwn bool) (string, func(), error) {
 	if keepOwn {
 		keepBy, keepVia = user, anvilVia
 	}
-	if err := orchestrate.BundleAppHistory(user, slug, bundle, keepBy, keepVia); err != nil {
+	if err := orchestrate.BundleAppHistory(a.owner, slug, bundle, keepBy, keepVia); err != nil {
 		done()
 		return "", nil, err
 	}
 	return bundle, done, nil
 }
 
-// cloneAppHistory makes base a clone of user's app slug's history, holding
+// clone makes the checkout's folder a clone of the app's history, holding
 // the app as it is live. ErrNoAppHistory where there is none (no git).
-func cloneAppHistory(ctx context.Context, user, slug, base string) error {
-	bundle, done, err := appHistoryBundle(user, slug, false)
+func (a appCheckout) clone(ctx context.Context) error {
+	base := a.base
+	bundle, done, err := a.bundle(false)
 	if err != nil {
 		return err
 	}
@@ -81,13 +95,14 @@ func cloneAppHistory(ctx context.Context, user, slug, base string) error {
 	}
 	// The remote names the bundle, which is gone; fetches name the next one.
 	runGit(base, "remote", "remove", "origin")
-	return markCheckoutLive(user, slug, base)
+	return a.markLive()
 }
 
-// markCheckoutLive records in base that it holds the app as it is live now,
+// markLive records in the checkout that it holds the app as it is live now,
 // kept out of git.
-func markCheckoutLive(user, slug, base string) error {
-	mark, err := orchestrate.AppLiveMarker(user, slug)
+func (a appCheckout) markLive() error {
+	base := a.base
+	mark, err := orchestrate.AppLiveMarker(a.owner, a.slug)
 	if err != nil {
 		return err
 	}
@@ -98,9 +113,10 @@ func markCheckoutLive(user, slug, base string) error {
 	return root.writeFile(filepath.Join(string(root), orchestrate.AppLiveMarkerFile), []byte(mark), 0o644)
 }
 
-// fetchAppHistory fetches the app's history into base's appHistoryRef.
-func fetchAppHistory(ctx context.Context, user, slug, base string) error {
-	bundle, done, err := appHistoryBundle(user, slug, true)
+// fetch fetches the app's history into the checkout's appHistoryRef.
+func (a appCheckout) fetch(ctx context.Context) error {
+	base := a.base
+	bundle, done, err := a.bundle(true)
 	if err != nil {
 		return err
 	}
@@ -122,13 +138,14 @@ func (e errAppHistoryConflict) Error() string {
 		strings.Join(e.files, ", ") + ". The files now hold both, between conflict markers (<<<<<<< and >>>>>>>): keep what each should, remove the markers, then install again"
 }
 
-// takeAppChanges brings what was saved to the app since base took it into
-// base's work, before an install: fetched, fast-forwarded, and the work in
-// progress put back on top. It reports whether base works in the app's
+// take brings what was saved to the app since the checkout took it into its
+// work, before an install: fetched, fast-forwarded, and the work in progress
+// put back on top. It reports whether the checkout works in the app's
 // history at all (false for a project made before, which has its own). An
 // overlap is errAppHistoryConflict, with the markers left in the files.
-func takeAppChanges(ctx context.Context, user, slug, base string) (bool, error) {
-	if err := fetchAppHistory(ctx, user, slug, base); err != nil {
+func (a appCheckout) take(ctx context.Context) (bool, error) {
+	user, base := a.user, a.base
+	if err := a.fetch(ctx); err != nil {
 		if errors.Is(err, orchestrate.ErrNoAppHistory) {
 			return false, nil
 		}
@@ -141,7 +158,7 @@ func takeAppChanges(ctx context.Context, user, slug, base string) (bool, error) 
 		return false, nil
 	}
 	if head == app {
-		return true, markCheckoutLive(user, slug, base)
+		return true, a.markLive()
 	}
 	if _, err := runGit(base, "merge-base", "--is-ancestor", "HEAD", appHistoryRef); err != nil {
 		// Not a clone of the app's history: a project made before it.
@@ -171,21 +188,22 @@ func takeAppChanges(ctx context.Context, user, slug, base string) (bool, error) 
 			return true, errAppHistoryConflict{files: files}
 		}
 	}
-	return true, markCheckoutLive(user, slug, base)
+	return true, a.markLive()
 }
 
-// settleOnAppHistory moves base onto the commit an install just made in the
-// app's history: the files are already what it holds, so only what base
-// calls its last commit changes.
-func settleOnAppHistory(ctx context.Context, user, slug, base string) error {
-	if err := fetchAppHistory(ctx, user, slug, base); err != nil {
+// settle moves the checkout onto the commit an install just made in the
+// app's history: the files are already what it holds, so only what the
+// checkout calls its last commit changes.
+func (a appCheckout) settle(ctx context.Context) error {
+	base := a.base
+	if err := a.fetch(ctx); err != nil {
 		return err
 	}
 	if _, err := runGit(base, "reset", "-q", appHistoryRef); err != nil {
 		return err
 	}
 	takeCommittedForm(ctx, base)
-	return markCheckoutLive(user, slug, base)
+	return a.markLive()
 }
 
 // takeCommittedForm gives each file in base that differs from its last

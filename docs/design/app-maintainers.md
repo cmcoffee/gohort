@@ -1,6 +1,7 @@
 # App maintainers
 
-Status: built (2026-11-13), phase 1. Decided with the owner: start narrow.
+Status: built (2026-11-13), phase 1; Anvil for maintainers built 2027-01-02
+(0.9.1447). Decided with the owner: start narrow.
 A maintainer changes an app's sections and wording; its scripts and page
 code stay the owner's.
 
@@ -73,6 +74,29 @@ an app the person maintains rather than owns:
 The checks a save runs (the page in a browser, fields left without a home)
 run against the owner's app and the owner's records.
 
+## In Anvil (built 0.9.1447)
+
+New project's "One of your apps" also lists the apps the person maintains,
+labeled with whose they are (`owner/slug`). One at an address where they
+have an app of their own is left out: an install could not tell the two
+apart. The project records the app's owner (`Project.AppOwner`); its
+checkout is a clone of the owner's history.
+
+An install of a maintained folder (`installMaintainedFolder`) takes from it
+only `appMaintainerFolderKeys` (name, description, notes, sections, layout,
+checks) and runs them through the same save a maintainer's Builder edit
+does, into the owner's app, committed in the owner's history under the
+maintainer's name. Anything else the folder changes is refused, naming it
+(`maintainerFolderChanges`): the live app is written as a folder and read
+back, so both sides are read the same way and only a real change differs.
+That covers the scripts, settings and the rest of app.json, assets, and what
+the app owns. Preview and the checks build the folder the same way
+(`buildMaintainedFolder`), as the owner's app.
+
+Every use re-checks the app's own list (`appProjectRefusal`): a maintainer
+the owner takes off keeps the project to read, and nothing in it installs,
+previews, or reads the owner's history. Going back a version is the owner's.
+
 ## Phase 2 (not built)
 
 A maintainer's change to a script or page code is held for the owner: the
@@ -81,4 +105,4 @@ review card. Needs a pending-change store and the review UI. Built when a
 maintainer actually needs it.
 
 Also later: teams as maintainers, `revert` for a maintainer's own revisions,
-and the folder workflow (`checkout` / `publish`).
+and Builder's folder workflow (`checkout` / `publish`) for a maintainer.

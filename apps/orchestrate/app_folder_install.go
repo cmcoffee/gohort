@@ -59,6 +59,13 @@ func (T *OrchestrateApp) InstallAppFolder(ctx context.Context, user, dir, note s
 	// Installs are Anvil's: its assistant made the change, the person
 	// pressing Install finished it.
 	t.via = "Anvil"
+	// An app the person maintains for its owner takes only a maintainer's
+	// change, into the owner's app (app_maintainers.go).
+	if _, m, err := t.appFolderRead(dir, filepath.Base(dir)); err == nil {
+		if live, ok := t.folderMaintained(m.Slug); ok {
+			return t.installMaintainedFolder(dir, filepath.Base(dir), live, note)
+		}
+	}
 	out, err := t.publishAppFolder(dir, filepath.Base(dir), folderPublish{note: note})
 	if err == nil && t.savedBroken != "" {
 		return out, AppSavedBroken{Problem: t.savedBroken, Report: out}
@@ -116,6 +123,11 @@ func (T *OrchestrateApp) BuildAppFolder(ctx context.Context, user, dir string) (
 	in, m, err := t.appFolderRead(dir, filepath.Base(dir))
 	if err != nil {
 		return AppSpec{}, err
+	}
+	// An app the person maintains is built as its owner's, with only what a
+	// maintainer may change taken from the folder.
+	if live, ok := t.folderMaintained(m.Slug); ok {
+		return t.buildMaintainedFolder(dir, filepath.Base(dir), in, live)
 	}
 	_, exists := LoadAppSpec(user, m.Slug)
 	if exists {

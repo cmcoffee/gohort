@@ -57,20 +57,60 @@ func appUsedByOthers(spec AppSpec) bool {
 	return spec.Shared || len(spec.SharedWith) > 0 || len(spec.SharedGroups) > 0 || len(spec.Maintainers) > 0
 }
 
-// appOptions are the person's own apps, for New project's "One of your apps".
+// appOptions are the person's own apps, for New project's "One of your apps",
+// then the apps they maintain for other people, valued "owner/slug". One they
+// maintain at an address where they have an app of their own is left out: an
+// install could not tell the two apart.
 func appOptions(user string) []ui.SelectOption {
 	var out []ui.SelectOption
+	own := map[string]bool{}
+	label := func(s AppSpec) string {
+		if l := strings.TrimSpace(s.Name); l != "" {
+			return l
+		}
+		return s.Slug
+	}
 	for _, s := range ListAppSpecs(user) {
+		own[s.Slug] = true
 		if !appOpensAsFiles(s) {
 			continue
 		}
-		label := strings.TrimSpace(s.Name)
-		if label == "" {
-			label = s.Slug
+		out = append(out, ui.SelectOption{Value: s.Slug, Label: label(s)})
+	}
+	for _, s := range orchestrate.MaintainedApps(user) {
+		if own[s.Slug] || !appOpensAsFiles(s) {
+			continue
 		}
-		out = append(out, ui.SelectOption{Value: s.Slug, Label: label})
+		out = append(out, ui.SelectOption{Value: s.Owner + "/" + s.Slug, Label: label(s) + " (" + s.Owner + "'s, you maintain it)"})
 	}
 	return out
+}
+
+// appProjectRefusal is why user may not install or preview p's app from
+// here, or "" when they may: it is their own, or one they still maintain and
+// the only app that address could mean. Checked on every use, as the app's
+// own list decides, not the project.
+func appProjectRefusal(p Project, user string) string {
+	if !p.maintainsApp() {
+		return ""
+	}
+	owner, slug := p.appOwner(), p.AppSlug
+	if live, ok := LoadAppSpec(owner, slug); !ok || !live.MaintainedBy(user) {
+		return "you no longer maintain " + slug + " for " + owner + ", so nothing here can be installed or previewed. The project stays yours to read, or to remove"
+	}
+	if _, own := LoadAppSpec(user, slug); own {
+		return "you now have an app of your own at /apps/" + slug + "/ too, so an install from here could not tell which app it is for. Open yours with New project, One of your apps"
+	}
+	n := 0
+	for _, s := range orchestrate.MaintainedApps(user) {
+		if s.Slug == slug {
+			n++
+		}
+	}
+	if n > 1 {
+		return "you maintain more than one app at /apps/" + slug + "/, for different people, so an install from here could not tell which it is for"
+	}
+	return ""
 }
 
 // appOpensAsFiles reports whether an app can be written as its folder: one
@@ -92,7 +132,7 @@ func appProjectForm(user string) ui.FormPanel {
 		RedirectTarget: "_self",
 		Fields: []ui.FormField{
 			{Field: "slug", Label: "App", Type: "select", Required: true, Options: appOptions(user),
-				Help: "Its files open as a project of your own. Nothing changes for anyone using it until you press Install."},
+				Help: "Its files open as a project of your own. Nothing changes for anyone using it until you press Install. An app you maintain for someone else installs only what a maintainer changes: its sections, wording, layout, notes and checks."},
 		},
 	}
 }
@@ -104,16 +144,27 @@ func (T *Anvil) handleOpenApp(c *jsonapi.Call, in struct {
 	AllowNetwork bool   `json:"allow_network"`
 }) (any, error) {
 	user, udb := c.User, c.UDB
-	slug := strings.TrimSpace(in.Slug)
-	spec, ok := LoadAppSpec(user, slug)
-	if slug == "" || !ok {
+	// "owner/slug" is an app the person maintains for its owner.
+	owner, slug := user, strings.TrimSpace(in.Slug)
+	if o, s, ok := strings.Cut(slug, "/"); ok {
+		owner, slug = strings.TrimSpace(o), strings.TrimSpace(s)
+	}
+	if strings.EqualFold(owner, user) {
+		owner = user
+	}
+	spec, ok := LoadAppSpec(owner, slug)
+	if slug == "" || !ok || (owner != user && !spec.MaintainedBy(user)) {
 		return nil, jsonapi.NotFound("you have no app " + slug)
 	}
 	if !appOpensAsFiles(spec) {
 		return nil, jsonapi.Status(409, spec.Name+" cannot be opened yet: "+appNotFiles)
 	}
+	appOwner := ""
+	if owner != user {
+		appOwner = owner
+	}
 	for _, p := range T.listProjects(udb, user, callerIsAdmin(c.R)) {
-		if p.Source == sourceApp && p.AppSlug == slug && strings.EqualFold(p.Owner, user) {
+		if p.Source == sourceApp && p.AppSlug == slug && strings.EqualFold(p.Owner, user) && strings.EqualFold(p.appOwner(), owner) {
 			applyAllowNetwork(user, in.AllowNetwork)
 			return map[string]any{"ok": true, "id": p.ID}, nil
 		}
@@ -123,14 +174,17 @@ func (T *Anvil) handleOpenApp(c *jsonapi.Call, in struct {
 		name = slug
 	}
 	// Its commands run without asking (runsWithoutAsking): the checkout is
-	// the person's own copy of their own app, and a command reaches the
-	// sandbox and that copy. Its settings turn it off.
-	p := Project{ID: UUIDv4(), Name: name, Kind: KindClone, Owner: user, Source: sourceApp, AppSlug: slug, RunWithoutAsking: true, CreatedAt: time.Now().UTC()}
+	// the person's own copy of the app, and a command reaches the sandbox and
+	// that copy. Its settings turn it off.
+	p := Project{ID: UUIDv4(), Name: name, Kind: KindClone, Owner: user, Source: sourceApp, AppSlug: slug, AppOwner: appOwner, RunWithoutAsking: true, CreatedAt: time.Now().UTC()}
+	if why := appProjectRefusal(p, user); why != "" {
+		return nil, jsonapi.Status(409, spec.Name+" cannot be opened: "+why)
+	}
 	base, err := p.baseDir()
 	if err != nil {
 		return nil, jsonapi.BadRequest(err.Error())
 	}
-	if err := writeAppCheckout(user, slug, base); err != nil {
+	if err := writeAppCheckout(appCheckoutOf(p, user, base)); err != nil {
 		os.RemoveAll(base)
 		return nil, jsonapi.Status(500, "the app could not be opened: "+err.Error())
 	}
@@ -139,16 +193,18 @@ func (T *Anvil) handleOpenApp(c *jsonapi.Call, in struct {
 	return map[string]any{"ok": true, "id": p.ID}, nil
 }
 
-// writeAppCheckout writes the app's folder into base and makes it a git
-// repository whose first commit is the app as installed. The folder's live
-// marker is the install's business, not the history's, so git leaves it be.
-func writeAppCheckout(user, slug, base string) error {
+// writeAppCheckout writes the app's folder into the checkout's folder and
+// makes it a git repository whose first commit is the app as installed. The
+// folder's live marker is the install's business, not the history's, so git
+// leaves it be.
+func writeAppCheckout(a appCheckout) error {
+	user, slug, base := a.user, a.slug, a.base
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		return err
 	}
 	// The app's own history, where there is one (app_history.go); a history
 	// of the project's own where git is missing or the clone failed.
-	switch err := cloneAppHistory(context.Background(), user, slug, base); {
+	switch err := a.clone(context.Background()); {
 	case err == nil:
 		return nil
 	case !errors.Is(err, orchestrate.ErrNoAppHistory):
@@ -158,7 +214,7 @@ func writeAppCheckout(user, slug, base string) error {
 			return err
 		}
 	}
-	if err := orchestrate.WriteAppFolder(user, slug, base); err != nil {
+	if err := orchestrate.WriteAppFolder(a.owner, slug, base); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(base, ".gitignore"), []byte(appLiveMarker+"\n"), 0o644); err != nil {
@@ -192,6 +248,9 @@ func (T *Anvil) appProjectOf(c *jsonapi.Call) (Project, string, error) {
 	if p.Source != sourceApp || !strings.EqualFold(p.Owner, c.User) {
 		return p, "", jsonapi.BadRequest("this project is not one of your apps")
 	}
+	if why := appProjectRefusal(p, c.User); why != "" {
+		return p, "", jsonapi.Forbidden(why)
+	}
 	base, err := p.baseDir()
 	if err != nil {
 		return p, "", jsonapi.BadRequest(err.Error())
@@ -221,6 +280,9 @@ func (T *Anvil) handleAppInstall(c *jsonapi.Call, _ struct{}) (any, error) {
 // The message the assistant wrote for the changes (install_message) is the
 // commit's and the app revision's note; without one, they say Installed.
 func installAppCheckout(ctx context.Context, udb Database, user string, p Project, base string) (string, error) {
+	if why := appProjectRefusal(p, user); why != "" {
+		return "", errors.New(why)
+	}
 	o, err := appHost()
 	if err != nil {
 		return "", err
@@ -233,7 +295,8 @@ func installAppCheckout(ctx context.Context, udb Database, user string, p Projec
 	// What was saved to the app since this checkout took it comes in first,
 	// merged with the work; an overlap stops the install as a conflict.
 	bgrun.ReportTaskProgress(ctx, "taking what changed in the app since this checkout")
-	inHistory, err := takeAppChanges(ctx, user, p.AppSlug, base)
+	co := appCheckoutOf(p, user, base)
+	inHistory, err := co.take(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -253,17 +316,21 @@ func installAppCheckout(ctx context.Context, udb Database, user string, p Projec
 	// change stays in the checkout for the next install.
 	if inHistory {
 		if !isBroken {
-			if err := settleOnAppHistory(ctx, user, p.AppSlug, base); err != nil {
+			if err := co.settle(ctx); err != nil {
 				Log("[anvil] %s installed, but the checkout could not take the app's commit: %v", p.AppSlug, err)
 			}
 		}
 	} else if err := commitCheckout(base, user, commit); err != nil {
 		Log("[anvil] %s installed, but the commit failed: %v", p.AppSlug, err)
 	}
-	if isBroken {
-		return "Installed, but " + p.Name + " does not work yet: " + broken.Problem + ". It is live as it is, at /apps/" + p.AppSlug + "/: ask the assistant to fix it, then install again." + leftOutLine(base), broken
+	whose := ""
+	if p.maintainsApp() {
+		whose = " (" + p.appOwner() + "'s app)"
 	}
-	return "Installed: " + p.Name + " now runs your changes, at /apps/" + p.AppSlug + "/." + leftOutLine(base), nil
+	if isBroken {
+		return "Installed, but " + p.Name + whose + " does not work yet: " + broken.Problem + ". It is live as it is, at /apps/" + p.AppSlug + "/: ask the assistant to fix it, then install again." + leftOutLine(base), broken
+	}
+	return "Installed: " + p.Name + whose + " now runs your changes, at /apps/" + p.AppSlug + "/." + leftOutLine(base), nil
 }
 
 // savedBroken reports an install that went through and left the app broken
@@ -563,6 +630,9 @@ func (T *Anvil) handleAppPreview(c *jsonapi.Call, _ struct{}) (any, error) {
 
 // previewAppCheckout builds the checkout and starts or refreshes its preview.
 func previewAppCheckout(ctx context.Context, user string, p Project, base string) (string, error) {
+	if why := appProjectRefusal(p, user); why != "" {
+		return "", errors.New(why)
+	}
 	o, err := appHost()
 	if err != nil {
 		return "", err
@@ -598,7 +668,7 @@ func (c *toolCtx) appFinish(edited bool) string {
 		return ""
 	}
 	if p.InstallOnSave {
-		if live, ok := LoadAppSpec(c.user, p.AppSlug); ok && !appUsedByOthers(live) {
+		if live, ok := LoadAppSpec(p.appOwner(), p.AppSlug); ok && !appUsedByOthers(live) {
 			if _, err := installAppCheckout(ctx, c.udb, c.user, p, c.base); err != nil {
 				if broken, ok := savedBroken(err); ok {
 					return "Your changes were installed, but the app does not work: " + broken.Problem + ". It is live as it is. Fix it (app_checks and preview show it), then finish."

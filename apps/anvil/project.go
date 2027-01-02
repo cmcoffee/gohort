@@ -162,7 +162,11 @@ type Project struct {
 	// its folder (app_project.go). InstallOnSave installs it as each turn
 	// ends with changes, for an app nobody else uses; PreviewReal previews
 	// it on the person's real records instead of a copy.
-	AppSlug       string `json:"app_slug,omitempty"`
+	AppSlug string `json:"app_slug,omitempty"`
+	// AppOwner is the app's owner when it is not the project's: an app the
+	// person maintains for them (docs/design/app-maintainers.md). Empty for
+	// the person's own app. The server's, as Source is.
+	AppOwner      string `json:"app_owner,omitempty"`
 	InstallOnSave bool   `json:"install_on_save,omitempty"`
 	PreviewReal   bool   `json:"preview_real,omitempty"`
 	// RunWithoutAsking lets the assistant's commands run without asking
@@ -575,4 +579,19 @@ func trimmedNonEmpty(in []string) []string {
 		}
 	}
 	return out
+}
+
+// appOwner is whose app an app project holds: AppOwner for one the person
+// maintains, else the project's owner.
+func (p Project) appOwner() string {
+	if o := strings.TrimSpace(p.AppOwner); o != "" {
+		return o
+	}
+	return p.Owner
+}
+
+// maintainsApp reports whether p holds an app its person maintains for
+// somebody else, rather than one of their own.
+func (p Project) maintainsApp() bool {
+	return p.Source == sourceApp && !strings.EqualFold(p.appOwner(), p.Owner)
 }

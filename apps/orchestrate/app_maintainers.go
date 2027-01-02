@@ -15,7 +15,12 @@ package orchestrate
 // opens the app), its reach and its settings. docs/design/app-maintainers.md.
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -23,6 +28,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appcheck"
 	"github.com/cmcoffee/gohort/core/peershare"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 // MaintainedAppsTable indexes app maintainers: maintainer -> (owner, slug).
@@ -254,4 +260,196 @@ func appHasCheck(checks []appcheck.Check, name string) bool {
 		}
 	}
 	return false
+}
+
+// MaintainedApps are the apps user maintains for other people: what Anvil
+// offers them to open beside their own.
+func MaintainedApps(user string) []AppSpec { return maintainedApps(user) }
+
+// --- a maintainer's change as a folder (Anvil) -------------------------------
+//
+// A maintainer opening an app in Anvil works on its folder, where every file
+// can be changed. An install takes from the folder only what a maintainer may
+// change (appMaintainerFolderKeys) and refuses, naming it, anything else in
+// it that differs from the app as live: a script change kept silently as the
+// owner's would read as installed when it was not.
+
+// appMaintainerFolderKeys are what an install of a maintainer's folder takes
+// from it: the update keys a maintainer may send that a folder holds.
+var appMaintainerFolderKeys = []string{"name", "description", "notes", "sections", "full_width", "narrow", "checks"}
+
+// appFolderOwnerParts names, for a refusal, what each other key of a folder's
+// install is.
+var appFolderOwnerParts = map[string]string{
+	"slug":               "its address (app.json's slug)",
+	"data_sources":       "its data sources (data/, and app.json's data_sources)",
+	"actions":            "its actions (actions/, and app.json's actions)",
+	"libraries":          "its shared modules (lib/)",
+	"settings":           "its settings",
+	"shared_collections": "its shared collections",
+	"global":             "its shared tables",
+	"record_key":         "its record key",
+	"agent_id":           "its agent",
+	"pipeline_id":        "its pipeline",
+	"expose_pipeline":    "its pipeline",
+	"memory":             "its memory",
+	"starting_facts":     "its memory",
+	"ask_daily_usd":      "its spending caps",
+	"ask_user_daily_usd": "its spending caps",
+}
+
+// folderMaintained is the live app at slug when t's person maintains it for
+// its owner and has no app of their own there (theirs wins, as appForTurn's
+// does).
+func (t *chatTurn) folderMaintained(slug string) (AppSpec, bool) {
+	if _, own := LoadAppSpec(t.user, slug); own {
+		return AppSpec{}, false
+	}
+	return maintainedApp(t.user, slug)
+}
+
+// maintainerFolderChanges names what the folder at abs, read as in, changes
+// of live that is its owner's to change. Both sides are read the same way:
+// live is written as a folder and read back, so only a real change differs.
+func (t *chatTurn) maintainerFolderChanges(abs, rel string, in map[string]any, live AppSpec) ([]string, error) {
+	tmp, err := os.MkdirTemp("", "app-maintained-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	if err := writeAppFolderOf(live, tmp, nil); err != nil {
+		return nil, err
+	}
+	had, _, err := t.appFolderRead(tmp, rel)
+	if err != nil {
+		return nil, err
+	}
+	mayChange := map[string]bool{}
+	for _, k := range appMaintainerFolderKeys {
+		mayChange[k] = true
+	}
+	keys := map[string]bool{}
+	for k := range in {
+		keys[k] = true
+	}
+	for k := range had {
+		keys[k] = true
+	}
+	var names []string
+	for k := range keys {
+		if !mayChange[k] && k != "confirm_rewrite" {
+			names = append(names, k)
+		}
+	}
+	sort.Strings(names)
+	var off []string
+	note := func(part string) {
+		if !slices.Contains(off, part) {
+			off = append(off, part)
+		}
+	}
+	for _, k := range names {
+		a, _ := json.Marshal(in[k])
+		b, _ := json.Marshal(had[k])
+		if !bytes.Equal(a, b) {
+			note(firstNonEmptyStr(appFolderOwnerParts[k], k))
+		}
+	}
+	if !sameFiles(folderAssets(abs), folderAssets(tmp)) {
+		note("its assets (assets/)")
+	}
+	if !sameFiles(folderOwnedFiles(abs), folderOwnedFiles(tmp)) {
+		note("what it owns (agents/, pipelines/, machines/, tools/, knowledge/)")
+	}
+	return off, nil
+}
+
+// maintainerFolderArgs is the update a maintainer's folder makes to live: its
+// name, description, notes, sections, layout and checks. Refused, naming it,
+// when the folder changes anything else of live's.
+func (t *chatTurn) maintainerFolderArgs(abs, rel string, in map[string]any, live AppSpec) (map[string]any, error) {
+	off, err := t.maintainerFolderChanges(abs, rel, in, live)
+	if err != nil {
+		return nil, err
+	}
+	if len(off) > 0 {
+		return nil, fmt.Errorf("NOT INSTALLED: you maintain %q for %s, and this changes %s. Those stay %s's: put them back as the app has them (git checkout on those files takes the app's version), or ask %s to make the change",
+			live.Slug, live.Owner, strings.Join(off, ", "), live.Owner, live.Owner)
+	}
+	args := map[string]any{"id": live.Slug, "confirm_rewrite": true}
+	for _, k := range appMaintainerFolderKeys {
+		if v, ok := in[k]; ok {
+			args[k] = v
+		}
+	}
+	if msg := appMaintainerRefusal("update", args, live); msg != "" {
+		return nil, errors.New(msg)
+	}
+	return args, nil
+}
+
+// buildMaintainedFolder is BuildAppFolder for a folder of an app t's person
+// maintains: live with what they may change taken from the folder, as the
+// owner's app, for a preview or the checks.
+func (t *chatTurn) buildMaintainedFolder(abs, rel string, in map[string]any, live AppSpec) (AppSpec, error) {
+	args, err := t.maintainerFolderArgs(abs, rel, in, live)
+	if err != nil {
+		return AppSpec{}, err
+	}
+	aw := &appWrite{t: t, args: args, isUpdate: true}
+	if !aw.load() || !aw.readMeta() || !aw.readParts() {
+		if aw.retErr != nil {
+			return AppSpec{}, aw.retErr
+		}
+		return AppSpec{}, fmt.Errorf("%s", strings.TrimSpace(aw.ret))
+	}
+	return applyAppMaintainerEdit(live, aw.spec)
+}
+
+// installMaintainedFolder installs the folder at abs as t's person's change
+// to live, an app they maintain: through the same save, checks and gates as
+// their change through Builder, into the owner's app, committed in the
+// owner's history under the maintainer's name.
+func (t *chatTurn) installMaintainedFolder(abs, rel string, live AppSpec, note string) (string, error) {
+	t.reportProgress("reading the app's files")
+	in, _, err := t.appFolderRead(abs, rel)
+	if err != nil {
+		return "", err
+	}
+	if err := appFolderStale(abs, rel, live); err != nil {
+		return "", err
+	}
+	args, err := t.maintainerFolderArgs(abs, rel, in, live)
+	if err != nil {
+		return "", err
+	}
+	if n := strings.TrimSpace(note); n != "" {
+		args["note"] = n
+	}
+	// Notes as the app has them are not a change (publishAppFolder's rule).
+	if strings.TrimSpace(stringArg(args, "notes")) == strings.TrimSpace(live.Notes) {
+		delete(args, "notes")
+	}
+	t.reportProgress("checking it and saving it")
+	out, err := t.appDefCreateOrUpdate(args, true)
+	if err != nil {
+		return "", fmt.Errorf("%s not published: %w", rel, err)
+	}
+	name := live.Name
+	if saved, ok := LoadAppSpec(live.Owner, live.Slug); ok {
+		name = saved.Name
+		safefile.WriteFileIn(abs, filepath.Join(abs, appFolderBaseFile), []byte(appLiveFingerprint(saved)), 0o644)
+	}
+	head := fmt.Sprintf("Published %s/ to %s's app %q.", rel, live.Owner, name)
+	if t.savedBroken != "" {
+		return head + "\n\n" + out, AppSavedBroken{Problem: t.savedBroken, Report: out}
+	}
+	msg := strings.TrimSpace(note)
+	if msg == "" {
+		msg = "Install from Anvil"
+	}
+	if _, cerr := CommitAppHistory(live.Owner, live.Slug, t.user, t.via, msg); cerr != nil && !errors.Is(cerr, ErrNoAppHistory) {
+		Log("[app-history] %s/%s installed by %s, but its history commit failed: %v", live.Owner, live.Slug, t.user, cerr)
+	}
+	return head + "\n\n" + out, nil
 }

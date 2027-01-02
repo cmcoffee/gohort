@@ -31,7 +31,7 @@ func TestAnAppProjectsHistoryGoesBackToAVersion(t *testing.T) {
 	SaveAppSpecBy(live, "update", "alice", "Builder")
 	orchestrate.CommitAppHistory("alice", "wx", "alice", "Builder", "Call it Forecast")
 	// The project's files take it, as before any install.
-	if _, err := takeAppChanges(context.Background(), "alice", "wx", base); err != nil {
+	if _, err := (appCheckout{user: "alice", owner: "alice", slug: "wx", base: base}).take(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(base, "page.html")); !strings.Contains(string(b), "Forecast") {
