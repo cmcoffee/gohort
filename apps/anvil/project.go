@@ -477,6 +477,7 @@ func (T *Anvil) findProject(udb Database, user string, isAdmin bool, id string) 
 	if udb.Get(projectTable, id, &p) {
 		p.Kind = KindClone
 		p.Owner = user
+		settleMaintainedCheckout(p)
 		return p, true
 	}
 	if T.DB.Get(projectTable, id, &p) {

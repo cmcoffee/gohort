@@ -268,6 +268,19 @@ func WriteAppFolder(user, slug, dir string) error {
 	return writeAppFolderOf(spec, dir, nil)
 }
 
+// WriteMaintainedAppFolder writes owner's app slug into dir as WriteAppFolder
+// does, without what the app owns (its agents, pipelines, machines, tools and
+// knowledge): for a maintainer's checkout, which their assistant reads. What
+// the app owns holds the owner's uploaded documents and agents' settings;
+// a maintainer changes none of it, and Builder's get shows them none of it.
+func WriteMaintainedAppFolder(owner, slug, dir string) error {
+	spec, ok := LoadAppSpec(strings.TrimSpace(owner), strings.TrimSpace(slug))
+	if !ok {
+		return fmt.Errorf("no app %q", slug)
+	}
+	return writeAppFolderOf(spec, dir, map[string][]byte{})
+}
+
 // writeAppFolderOf writes spec, with its assets, into the folder dir: what
 // the app owns as owned has it, nil for as it is live.
 func writeAppFolderOf(spec AppSpec, dir string, owned map[string][]byte) error {

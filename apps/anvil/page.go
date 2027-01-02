@@ -338,9 +338,12 @@ func (T *Anvil) toolbarActions(p Project, user string, isAdmin bool) []ui.Toolba
 			ui.ToolbarAction{Label: "Preview", Method: "client", URL: "anvil_app_preview",
 				Title: "Open your working copy of the app; only you see it"},
 			ui.ToolbarAction{Label: "Install", Method: "client", URL: "anvil_app_install",
-				Title: "Put your changes live, through the app's checks"},
-			ui.ToolbarAction{Label: "History", Method: "client", URL: "anvil_app_history",
+				Title: "Put your changes live, through the app's checks"})
+		// The app's history is its owner's (app_history_view.go).
+		if !p.maintainsApp() {
+			out = append(out, ui.ToolbarAction{Label: "History", Method: "client", URL: "anvil_app_history",
 				Title: "Every version the app went live as, what each changed, and going back to one"})
+		}
 	}
 	// A checkout of the caller's that is not an app yet: out front when it
 	// holds an app's folder, in the Project menu while it does not. Always
@@ -479,7 +482,7 @@ func (T *Anvil) handleProjectSettingsPage(w http.ResponseWriter, r *http.Request
 		form.Fields = append(form.Fields, appProjectFields()...)
 		sub = "Your app " + p.AppSlug + ", as its files. Preview shows your changes to you alone; Install puts them live, through the app's checks."
 		if p.maintainsApp() {
-			sub = p.appOwner() + "'s app " + p.AppSlug + ", which you maintain, as its files. Preview shows your changes to you alone; Install puts them live, through the app's checks. An install takes its sections, wording, layout, notes and checks; its scripts, page code, assets and settings stay " + p.appOwner() + "'s, and a change to them is refused naming it."
+			sub = p.appOwner() + "'s app " + p.AppSlug + ", which you maintain, as its files. Preview shows your changes to you alone; Install puts them live, through the app's checks. An install takes its sections, wording, layout, notes and checks; its scripts, page code, assets and settings stay " + p.appOwner() + "'s, and a change to them is refused naming it. What the app owns (its agents, collections) and its history are " + p.appOwner() + "'s too, and not in these files."
 		}
 	}
 

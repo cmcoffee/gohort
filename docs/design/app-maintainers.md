@@ -1,7 +1,7 @@
 # App maintainers
 
 Status: built (2026-11-13), phase 1; Anvil for maintainers built 2027-01-02
-(0.9.1447). Decided with the owner: start narrow.
+(0.9.1447, its checkout without what the app owns in 0.9.1448). Decided with the owner: start narrow.
 A maintainer changes an app's sections and wording; its scripts and page
 code stay the owner's.
 
@@ -79,8 +79,16 @@ run against the owner's app and the owner's records.
 New project's "One of your apps" also lists the apps the person maintains,
 labeled with whose they are (`owner/slug`). One at an address where they
 have an app of their own is left out: an install could not tell the two
-apart. The project records the app's owner (`Project.AppOwner`); its
-checkout is a clone of the owner's history.
+apart. The project records the app's owner (`Project.AppOwner`).
+
+Its checkout is the app's files without what the app owns
+(`WriteMaintainedAppFolder`: no agents/, pipelines/, machines/, tools/ or
+knowledge/), with a history of its own. Not a clone of the owner's history:
+that holds what the app owns at every version, the owner's uploaded
+documents and their agents' settings, which Builder's `get` never showed a
+maintainer either. 0.9.1447 cloned it; 0.9.1448 writes each such checkout
+again the first time its project is looked up (`settleMaintainedCheckout`),
+and the app's History (log and diffs) is the owner's.
 
 An install of a maintained folder (`installMaintainedFolder`) takes from it
 only `appMaintainerFolderKeys` (name, description, notes, sections, layout,
@@ -89,13 +97,16 @@ does, into the owner's app, committed in the owner's history under the
 maintainer's name. Anything else the folder changes is refused, naming it
 (`maintainerFolderChanges`): the live app is written as a folder and read
 back, so both sides are read the same way and only a real change differs.
-That covers the scripts, settings and the rest of app.json, assets, and what
-the app owns. Preview and the checks build the folder the same way
-(`buildMaintainedFolder`), as the owner's app.
+That covers the scripts, settings and the rest of app.json, assets, and any
+file of what the app owns. An install and a preview are also refused when
+app.json names another address than the project's app
+(`folderSlugRefusal`): the install finds its app by app.json. Preview and
+the checks build the folder the same way (`buildMaintainedFolder`), as the
+owner's app, with the owner's scripts.
 
 Every use re-checks the app's own list (`appProjectRefusal`): a maintainer
 the owner takes off keeps the project to read, and nothing in it installs,
-previews, or reads the owner's history. Going back a version is the owner's.
+or previews. Going back a version is the owner's.
 
 ## Phase 2 (not built)
 

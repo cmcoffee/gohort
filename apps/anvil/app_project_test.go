@@ -837,8 +837,20 @@ func TestAnAppYouMaintainOpensInAnvilAndInstallsWhatAMaintainerMay(t *testing.T)
 		t.Fatalf("project %+v", p)
 	}
 	base, _ := p.baseDir()
-	if log, _ := runGit(base, "log", "--format=%s"); !strings.HasSuffix(strings.TrimSpace(log), "Start of Weather's history") {
-		t.Errorf("the checkout is not alice's history: %q", log)
+	// A history of its own, not alice's: hers holds what the app owns.
+	if log, _ := runGit(base, "log", "--format=%s"); strings.TrimSpace(log) != checkoutFirstCommit {
+		t.Errorf("the checkout's history is not its own: %q", log)
+	}
+	if w := serve("bob", "GET", "/api/project/"+id+"/app_history", ""); w.Code != http.StatusForbidden {
+		t.Errorf("a maintainer read the owner's history: %d %s", w.Code, w.Body.String())
+	}
+	if w := serve("bob", "GET", "/api/project/"+id+"/app_history/diff?commit=HEAD", ""); w.Code != http.StatusForbidden {
+		t.Errorf("a maintainer read a diff of the owner's history: %d %s", w.Code, w.Body.String())
+	}
+	for _, a := range T.toolbarActions(p, "bob", false) {
+		if a.Label == "History" {
+			t.Error("a maintained app's project offers the owner's History")
+		}
 	}
 
 	// A script changed: refused naming it, nothing changes.
@@ -859,6 +871,25 @@ func TestAnAppYouMaintainOpensInAnvilAndInstallsWhatAMaintainerMay(t *testing.T)
 		t.Errorf("a page code change by a maintainer installed: %d %s", w.Code, w.Body.String())
 	}
 	runGit(base, "checkout", "--", "page.html")
+
+	// app.json naming another address: refused, and no app of his is made.
+	raw0, _ := os.ReadFile(filepath.Join(base, "app.json"))
+	var m0 map[string]any
+	json.Unmarshal(raw0, &m0)
+	m0["slug"] = "wx-copy"
+	moved, _ := json.MarshalIndent(m0, "", "  ")
+	os.WriteFile(filepath.Join(base, "app.json"), moved, 0o644)
+	w = installWait(t, serve, "bob", "/api/project/"+id+"/install")
+	if w.Code == 200 || !strings.Contains(w.Body.String(), "slug back") {
+		t.Errorf("an install with app.json naming another address went in: %d %s", w.Code, w.Body.String())
+	}
+	if _, ok := LoadAppSpec("bob", "wx-copy"); ok {
+		t.Error("the install made bob an app of his own from alice's")
+	}
+	if _, err := previewAppCheckout(context.Background(), "bob", p, base); err == nil || !strings.Contains(err.Error(), "slug back") {
+		t.Errorf("a preview with app.json naming another address was not refused: %v", err)
+	}
+	os.WriteFile(filepath.Join(base, "app.json"), raw0, 0o644)
 
 	// An asset, and an agent the app would own: refused naming each.
 	for _, c := range []struct{ file, says string }{
@@ -892,8 +923,12 @@ func TestAnAppYouMaintainOpensInAnvilAndInstallsWhatAMaintainerMay(t *testing.T)
 	if _, ok := LoadAppSpec("bob", "wx"); ok {
 		t.Error("the install made bob an app of his own")
 	}
-	if authors, _ := runGit(base, "log", "-1", "--format=%an %s"); strings.TrimSpace(authors) != "bob Installed from Anvil" {
-		t.Errorf("the install's commit is not bob's: %q", authors)
+	// In alice's history it is bob's change; the checkout commits it too.
+	if list, err := orchestrate.AppHistoryLog("alice", "wx", 0); err != nil || len(list) == 0 || list[0].Author != "bob" || list[0].Subject != "Installed from Anvil" {
+		t.Errorf("alice's history does not hold bob's install: %+v %v", list, err)
+	}
+	if authors, _ := runGit(base, "log", "-1", "--format=%an %s"); strings.TrimSpace(authors) != "bob Installed" {
+		t.Errorf("the checkout's commit is not bob's: %q", authors)
 	}
 	if o, err := appHost(); err != nil {
 		t.Fatal(err)
@@ -944,5 +979,71 @@ func TestAnAppYouMaintainOpensInAnvilAndInstallsWhatAMaintainerMay(t *testing.T)
 	// The assistant's preview tool calls the preview itself.
 	if _, err := previewAppCheckout(context.Background(), "bob", p, base); err == nil || !strings.Contains(err.Error(), "no longer maintain") {
 		t.Errorf("a preview by a maintainer taken off was not refused: %v", err)
+	}
+}
+
+// A maintained app's checkout made by 0.9.1447, a clone of the owner's
+// history (which holds what the app owns), is written again the first time
+// its project is looked up: as a maintainer's checkout while they maintain
+// the app, and not at all once they do not.
+func TestAMaintainedCheckoutOfTheOwnersHistoryIsWrittenAgain(t *testing.T) {
+	T, serve := appProjectWorld(t)
+	live, _ := LoadAppSpec("alice", "wx")
+	live.SharedWith, live.Maintainers = []string{"bob"}, []string{"bob"}
+	SaveAppSpec(live)
+	w := serve("bob", "POST", "/api/apps/open", `{"slug":"alice/wx"}`)
+	var opened struct{ ID string }
+	if json.Unmarshal(w.Body.Bytes(), &opened); w.Code != 200 || opened.ID == "" {
+		t.Fatalf("open: %d %s", w.Code, w.Body.String())
+	}
+	udb := UserDB(T.DB, "bob")
+	var p Project
+	udb.Get(projectTable, opened.ID, &p)
+	base, _ := p.baseDir()
+	// As 1447 left it: the owner's history, with a document the app owns.
+	old := func() {
+		os.RemoveAll(base)
+		os.MkdirAll(filepath.Join(base, "knowledge", "faq"), 0o755)
+		os.WriteFile(filepath.Join(base, "knowledge", "faq", "doc.txt"), []byte("alice's document"), 0o644)
+		os.WriteFile(filepath.Join(base, "app.json"), []byte(`{"name":"Weather","slug":"wx","sections":[]}`), 0o644)
+		runGit(base, "init", "-q")
+		commitCheckout(base, "alice", "Start of Weather's history")
+		maintainedSettle.Lock()
+		delete(maintainedSettle.done, p.ID)
+		maintainedSettle.Unlock()
+	}
+	old()
+	if _, ok := T.findProject(udb, "bob", false, p.ID); !ok {
+		t.Fatal("the project is gone")
+	}
+	if log, _ := runGit(base, "log", "--format=%s"); strings.TrimSpace(log) != checkoutFirstCommit {
+		t.Errorf("the checkout was not written again: %q", log)
+	}
+	if _, err := os.Stat(filepath.Join(base, "knowledge")); err == nil {
+		t.Error("the document the app owns is still in the checkout")
+	}
+	if _, err := os.Stat(filepath.Join(base, "app.json")); err != nil {
+		t.Errorf("the written checkout has no app.json: %v", err)
+	}
+	// A checkout of its own is left as it is.
+	os.WriteFile(filepath.Join(base, "NOTES.md"), []byte("work in progress"), 0o644)
+	maintainedSettle.Lock()
+	delete(maintainedSettle.done, p.ID)
+	maintainedSettle.Unlock()
+	T.findProject(udb, "bob", false, p.ID)
+	if b, _ := os.ReadFile(filepath.Join(base, "NOTES.md")); string(b) != "work in progress" {
+		t.Errorf("a checkout of its own was written again: %q", b)
+	}
+
+	// Taken off: the old checkout goes, and nothing is written in its place.
+	live.Maintainers = nil
+	SaveAppSpec(live)
+	old()
+	T.findProject(udb, "bob", false, p.ID)
+	if _, err := os.Stat(filepath.Join(base, "knowledge")); err == nil {
+		t.Error("a former maintainer's old checkout still holds the document")
+	}
+	if _, err := os.Stat(filepath.Join(base, "app.json")); err == nil {
+		t.Error("a checkout was written for someone who no longer maintains the app")
 	}
 }

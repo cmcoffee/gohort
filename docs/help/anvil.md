@@ -17,7 +17,7 @@ Anvil is a coding assistant that works on a project with you: it reads the code,
 
 On one of your apps, Anvil looks at the page as it works, and runs the app's checks (its `checks.json`) once the change is done, since each page check opens a browser and takes a while. With **Install on every save** on, it leaves them to the install, which runs them as its turn ends.
 
-An app you maintain for someone else opens the same way, as its owner's app. **Install** puts in what a maintainer may change: its sections, wording, layout, notes and checks. Its scripts, page code, assets and settings stay the owner's, and an install that changes one of them is refused naming it. Going back to an earlier version is the owner's too. If the owner takes you off, the project stays yours to read, and nothing in it installs.
+An app you maintain for someone else opens the same way, as its owner's app. **Install** puts in what a maintainer may change: its sections, wording, layout, notes and checks. Its scripts, page code, assets and settings stay the owner's, and an install that changes one of them is refused naming it. What the app owns (its agents and collections) and its history stay the owner's, and are not in the project; going back to an earlier version is the owner's too. If the owner takes you off, the project stays yours to read, and nothing in it installs.
 
 Anvil never pushes on its own. **Publish** sends your commits elsewhere, where that is allowed, or you can download them.
 

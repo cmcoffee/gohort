@@ -2,6 +2,7 @@ package orchestrate
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -425,5 +426,40 @@ func TestAnAppFoldersOwnedFilesFollowNoLinkOut(t *testing.T) {
 	assets := folderAssets(abs)
 	if _, ok := assets["data.json"]; !ok || len(assets) != 1 {
 		t.Errorf("an update reads assets %v, want only data.json", assets)
+	}
+}
+
+// A maintainer's folder of an app (their Anvil checkout) holds the app's
+// files without what it owns: those hold the owner's agents' settings and
+// uploaded documents, which a maintainer is not shown. The owner's folder
+// holds them.
+func TestAMaintainersFolderLeavesOutWhatTheAppOwns(t *testing.T) {
+	pinRootDB(t)
+	app, udb, user := newTestOrchestrate(t)
+	prevHost := agenthost.Get()
+	agenthost.Register(app)
+	prevAssets := AppAssetsDir()
+	SetAppAssetsDir(t.TempDir())
+	t.Cleanup(func() { agenthost.Register(prevHost); SetAppAssetsDir(prevAssets) })
+	SaveAppSpec(AppSpec{Owner: user, Slug: "desk", Name: "Help Desk", RecordKey: "id",
+		Sections: json.RawMessage(`[{"id":"list","kind":"table"}]`)})
+	if _, err := saveAgent(udb, AgentRecord{Owner: user, Name: "Clerk", OrchestratorPrompt: "The owner's instructions.", OwningApp: "desk", appEdit: "Builder"}); err != nil {
+		t.Fatal(err)
+	}
+	owners, maintainers := t.TempDir(), t.TempDir()
+	if err := WriteAppFolder(user, "desk", owners); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteMaintainedAppFolder(user, "desk", maintainers); err != nil {
+		t.Fatal(err)
+	}
+	if len(folderOwnedFiles(owners)) == 0 {
+		t.Fatal("the owner's folder holds nothing the app owns: the test proves nothing")
+	}
+	if got := folderOwnedFiles(maintainers); len(got) != 0 {
+		t.Errorf("a maintainer's folder holds what the app owns: %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(maintainers, "app.json")); err != nil {
+		t.Errorf("a maintainer's folder has no app.json: %v", err)
 	}
 }

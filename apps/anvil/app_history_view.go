@@ -22,8 +22,9 @@ func (T *Anvil) handleAppHistory(c *jsonapi.Call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	// An app the person maintains: its owner's history, which holds only the
-	// app's code, all of it theirs to read already.
+	if p.maintainsApp() {
+		return nil, jsonapi.Forbidden(appHistoryOwners(p))
+	}
 	list, err := orchestrate.AppHistoryLog(p.appOwner(), p.AppSlug, 0)
 	if errors.Is(err, orchestrate.ErrNoAppHistory) {
 		return map[string]any{"commits": []orchestrate.AppCommit{}, "none": err.Error()}, nil
@@ -41,11 +42,21 @@ func (T *Anvil) handleAppHistory(c *jsonapi.Call) (any, error) {
 	return out, nil
 }
 
+// appHistoryOwners is what a maintainer asking for the app's history is told.
+// The history holds what the app owns at every version (the owner's uploaded
+// documents, their agents' settings), which a maintainer is not shown.
+func appHistoryOwners(p Project) string {
+	return "the history of " + p.AppSlug + " is " + p.appOwner() + "'s: it holds what the app owns, which a maintainer is not shown. This project's own commits are under Changes"
+}
+
 // handleAppHistoryDiff is what one version (?commit=) changed.
 func (T *Anvil) handleAppHistoryDiff(c *jsonapi.Call) (any, error) {
 	p, _, err := T.appProjectOf(c)
 	if err != nil {
 		return nil, err
+	}
+	if p.maintainsApp() {
+		return nil, jsonapi.Forbidden(appHistoryOwners(p))
 	}
 	diff, err := orchestrate.AppHistoryDiff(p.appOwner(), p.AppSlug, c.R.URL.Query().Get("commit"))
 	if err != nil {

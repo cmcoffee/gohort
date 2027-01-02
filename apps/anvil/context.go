@@ -63,7 +63,7 @@ func (T *Anvil) projectContext(p Project, base string) string {
 		fmt.Fprintf(&b, "The files of the owner's app %s. Your changes reach nobody until the owner installs them.\n", p.AppSlug)
 		if p.maintainsApp() {
 			// Unsaid, the assistant changes a script and the install refuses it.
-			fmt.Fprintf(&b, "The app is %s's; the person maintains it for them. An install takes only what a maintainer changes: app.json's name, description, sections and layout, NOTES.md and checks.json. Its scripts (data/, actions/, lib/), any page code (page.html and HTML in sections), assets/, its settings and what it owns stay %s's: do not change them; an install that does is refused naming the file. When a change needs one of them, say so and suggest the person ask %s.\n", p.appOwner(), p.appOwner(), p.appOwner())
+			fmt.Fprintf(&b, "The app is %s's; the person maintains it for them. An install takes only what a maintainer changes: app.json's name, description, sections and layout, NOTES.md and checks.json. Its scripts (data/, actions/, lib/), any page code (page.html and HTML in sections), assets/ and its settings stay %s's: do not change them; an install that does is refused naming the file. What the app owns (agents/, pipelines/, machines/, tools/, knowledge/) is not in this folder and is not added to it. When a change needs one of them, say so and suggest the person ask %s.\n", p.appOwner(), p.appOwner(), p.appOwner())
 		}
 		// The page's whole backend is window.app. Unsaid, the agent searched
 		// the web for it and guessed a call that does not exist.

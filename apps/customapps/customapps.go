@@ -1032,7 +1032,7 @@ const shareModalScript = `<script>
       }
       var roles = [
         roleSection({title: 'Maintainers', field: 'share_maintainers', endpoint: '_app/share_maintainer',
-          note: 'They can change its sections and wording through Builder. Its scripts, page code, sharing and settings stay yours, and every change they make is kept in its history under their name.',
+          note: 'They can change its sections and wording through Builder or Anvil. Its scripts, page code, sharing and settings stay yours, and every change they make is kept in its history under their name.',
           removeTitle: ' stops maintaining it, and can still use it'}),
         roleSection({title: 'Managers', field: 'share_managers', endpoint: '_app/share_manager',
           note: 'They run the app for its users: they get what it keeps for managers (actions and sections marked for managers), and its scripts know them as managers.',

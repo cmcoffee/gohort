@@ -311,13 +311,15 @@ func (t *chatTurn) folderMaintained(slug string) (AppSpec, bool) {
 // maintainerFolderChanges names what the folder at abs, read as in, changes
 // of live that is its owner's to change. Both sides are read the same way:
 // live is written as a folder and read back, so only a real change differs.
+// What the app owns is not in a maintainer's folder at all
+// (WriteMaintainedAppFolder), so any file there is a change.
 func (t *chatTurn) maintainerFolderChanges(abs, rel string, in map[string]any, live AppSpec) ([]string, error) {
 	tmp, err := os.MkdirTemp("", "app-maintained-")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(tmp)
-	if err := writeAppFolderOf(live, tmp, nil); err != nil {
+	if err := writeAppFolderOf(live, tmp, map[string][]byte{}); err != nil {
 		return nil, err
 	}
 	had, _, err := t.appFolderRead(tmp, rel)
@@ -358,7 +360,7 @@ func (t *chatTurn) maintainerFolderChanges(abs, rel string, in map[string]any, l
 	if !sameFiles(folderAssets(abs), folderAssets(tmp)) {
 		note("its assets (assets/)")
 	}
-	if !sameFiles(folderOwnedFiles(abs), folderOwnedFiles(tmp)) {
+	if len(folderOwnedFiles(abs)) > 0 {
 		note("what it owns (agents/, pipelines/, machines/, tools/, knowledge/)")
 	}
 	return off, nil

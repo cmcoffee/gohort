@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cmcoffee/gohort/apps/customapps"
@@ -197,10 +198,21 @@ func (T *Anvil) handleOpenApp(c *jsonapi.Call, in struct {
 // makes it a git repository whose first commit is the app as installed. The
 // folder's live marker is the install's business, not the history's, so git
 // leaves it be.
+//
+// An app the person maintains gets its files without what it owns, and a
+// history of its own: the owner's history holds what the app owns at every
+// version (their uploaded documents, their agents' settings), which a
+// maintainer is not shown (docs/design/app-maintainers.md).
 func writeAppCheckout(a appCheckout) error {
 	user, slug, base := a.user, a.slug, a.base
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		return err
+	}
+	if !strings.EqualFold(a.owner, user) {
+		if err := orchestrate.WriteMaintainedAppFolder(a.owner, slug, base); err != nil {
+			return err
+		}
+		return initCheckout(base, user)
 	}
 	// The app's own history, where there is one (app_history.go); a history
 	// of the project's own where git is missing or the clone failed.
@@ -217,13 +229,70 @@ func writeAppCheckout(a appCheckout) error {
 	if err := orchestrate.WriteAppFolder(a.owner, slug, base); err != nil {
 		return err
 	}
+	return initCheckout(base, user)
+}
+
+// checkoutFirstCommit is the first commit of a checkout with a history of its
+// own, which a maintained app's checkout always is.
+const checkoutFirstCommit = "As installed"
+
+// 0.9.1447 made a maintained app's checkout a clone of the owner's history,
+// which holds what the app owns at every version. Each such checkout is
+// written again, once, the first time its project is looked up (findProject):
+// as a maintainer's checkout, or not at all for someone who no longer
+// maintains the app. Work left in it is lost; that release was out for a day.
+// Remove once no checkout made by it can remain.
+var maintainedSettle struct {
+	sync.Mutex
+	done map[string]bool
+}
+
+// settleMaintainedCheckout writes p's checkout again when it is a maintained
+// app's made as a clone of the owner's history.
+func settleMaintainedCheckout(p Project) {
+	if !p.maintainsApp() {
+		return
+	}
+	maintainedSettle.Lock()
+	defer maintainedSettle.Unlock()
+	if maintainedSettle.done[p.ID] {
+		return
+	}
+	if maintainedSettle.done == nil {
+		maintainedSettle.done = map[string]bool{}
+	}
+	maintainedSettle.done[p.ID] = true
+	base, err := p.baseDir()
+	if err != nil {
+		return
+	}
+	log, _ := runGit(base, "log", "--reverse", "--format=%s")
+	if strings.SplitN(strings.TrimSpace(log), "\n", 2)[0] == checkoutFirstCommit {
+		return
+	}
+	Log("[anvil] %s: %s's checkout of %s/%s held the owner's history; it is written again as a maintainer's", p.ID, p.Owner, p.appOwner(), p.AppSlug)
+	if err := os.RemoveAll(base); err != nil {
+		Log("[anvil] %s: the old checkout could not be removed: %v", p.ID, err)
+		return
+	}
+	if appProjectRefusal(p, p.Owner) != "" {
+		return
+	}
+	if err := writeAppCheckout(appCheckoutOf(p, p.Owner, base)); err != nil {
+		Log("[anvil] %s: the checkout could not be written again: %v", p.ID, err)
+	}
+}
+
+// initCheckout makes the app's folder at base a git repository of its own,
+// with the folder as it is as its first commit.
+func initCheckout(base, user string) error {
 	if err := os.WriteFile(filepath.Join(base, ".gitignore"), []byte(appLiveMarker+"\n"), 0o644); err != nil {
 		return err
 	}
 	if _, err := runGit(base, "init", "-q"); err != nil {
 		return err
 	}
-	return commitCheckout(base, user, "As installed")
+	return commitCheckout(base, user, checkoutFirstCommit)
 }
 
 // commitCheckout commits everything in the checkout, as the person.
@@ -296,8 +365,14 @@ func installAppCheckout(ctx context.Context, udb Database, user string, p Projec
 	// merged with the work; an overlap stops the install as a conflict.
 	bgrun.ReportTaskProgress(ctx, "taking what changed in the app since this checkout")
 	co := appCheckoutOf(p, user, base)
-	inHistory, err := co.take(ctx)
-	if err != nil {
+	// An app the person maintains is not in the owner's history here: its
+	// checkout keeps its own, and installs only onto the app as it is live.
+	inHistory := false
+	if p.maintainsApp() {
+		if why := folderSlugRefusal(ctx, o, user, p, base); why != "" {
+			return "", errors.New(why)
+		}
+	} else if inHistory, err = co.take(ctx); err != nil {
 		return "", err
 	}
 	_, err = o.InstallAppFolder(ctx, user, base, note)
@@ -331,6 +406,21 @@ func installAppCheckout(ctx context.Context, udb Database, user string, p Projec
 		return "Installed, but " + p.Name + whose + " does not work yet: " + broken.Problem + ". It is live as it is, at /apps/" + p.AppSlug + "/: ask the assistant to fix it, then install again." + leftOutLine(base), broken
 	}
 	return "Installed: " + p.Name + whose + " now runs your changes, at /apps/" + p.AppSlug + "/." + leftOutLine(base), nil
+}
+
+// folderSlugRefusal is why the checkout at base is not p's app as far as an
+// install can tell: its app.json names another address. "" when it names
+// p's. The install finds the app by what app.json says, so a maintained app's
+// project checks that it still says the app the project was opened for.
+func folderSlugRefusal(ctx context.Context, o *orchestrate.OrchestrateApp, user string, p Project, base string) string {
+	slug, _, err := o.AppFolderSlug(ctx, user, base)
+	if err != nil {
+		return folderError(base, err).Error()
+	}
+	if slug != p.AppSlug {
+		return "app.json names the app " + slug + ", but this project is " + p.appOwner() + "'s app " + p.AppSlug + ": put its slug back to " + p.AppSlug
+	}
+	return ""
 }
 
 // savedBroken reports an install that went through and left the app broken
@@ -636,6 +726,11 @@ func previewAppCheckout(ctx context.Context, user string, p Project, base string
 	o, err := appHost()
 	if err != nil {
 		return "", err
+	}
+	if p.maintainsApp() {
+		if why := folderSlugRefusal(ctx, o, user, p, base); why != "" {
+			return "", errors.New(why)
+		}
 	}
 	spec, err := o.BuildAppFolder(ctx, user, base)
 	if err != nil {
