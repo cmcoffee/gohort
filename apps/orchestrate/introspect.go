@@ -182,7 +182,11 @@ func (t *chatTurn) introspectToolDef() AgentToolDef {
 				b.WriteString("\n")
 			}
 
-			if want("schedules") {
+			// The owner's monitors, runs and recurring tasks, as the schedule
+			// tool lists them: theirs to see (ownerOnlyFleetTools).
+			if want("schedules") && !t.ownerOnTurn() {
+				b.WriteString("## Scheduled runs & monitors\n- Scheduled runs and monitors are the agent owner's to see, not shown on this turn.\n\n")
+			} else if want("schedules") {
 				b.WriteString("## Scheduled runs & monitors\n")
 				// Event monitors / bridges that WAKE this agent — WakeAgent scoping
 				// (empty WakeAgent = the default chat agent), matching the per-agent
@@ -307,8 +311,13 @@ func (t *chatTurn) ownerOnTurn() bool {
 // own store. Bound to somebody else's shared app (storeOwner) it is not the
 // viewer's, or Builder's authoring tools went to whoever the app was shared
 // with; and no agent is an outside visitor's.
+//
+// Nor is work someone else started (the non-owner mark: a contact on a
+// channel, a webhook, a person using a shared app), which often runs as the
+// owner's account: the account says nothing about who asked
+// (authoring_requester.go).
 func (t *chatTurn) runByOwner() bool {
-	if t == nil || t.outsideAudience() {
+	if t == nil || t.outsideAudience() || nonOwnerRequester(t.ctx) {
 		return false
 	}
 	if t.ownerUser != "" && t.ownerUser != t.user {
@@ -408,7 +417,7 @@ func (t *chatTurn) pendingRequestsSection() string {
 	var b strings.Builder
 	b.WriteString("## Requests waiting for the owner's approval\n")
 	a := t.agent
-	if !t.runByOwner() {
+	if !t.ownerOnTurn() {
 		b.WriteString("- Pending requests are the agent owner's to see, not shown on this turn.\n\n")
 		return b.String()
 	}

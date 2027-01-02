@@ -104,9 +104,15 @@ func TestIntrospectShowsTheFamilysPendingRequests(t *testing.T) {
 	if got := quiet.pendingRequestsSection(); !strings.Contains(got, "Nothing you or your sub-agents asked for is waiting") {
 		t.Errorf("an agent with nothing queued: %s", got)
 	}
-	guest := &chatTurn{udb: udb, user: "bob", agent: AgentRecord{ID: "a-writer", Owner: "alice"}}
-	if got := guest.pendingRequestsSection(); strings.Contains(got, "firewall") || !strings.Contains(got, "owner's to see") {
-		t.Errorf("someone other than the owner saw the queue: %s", got)
+	// Nor anyone else, including work they started that runs as alice.
+	for name, guest := range map[string]*chatTurn{
+		"someone it is shared with": {udb: udb, user: "bob", agent: AgentRecord{ID: "a-writer", Owner: "alice"}},
+		"a contact on a channel":    {udb: udb, user: "alice", agent: AgentRecord{ID: "a-writer", Owner: "alice"}, requesterChannel: "channel"},
+		"work someone else started": {udb: udb, user: "alice", agent: AgentRecord{ID: "a-writer", Owner: "alice"}, ctx: withNonOwnerRequester(context.Background())},
+	} {
+		if got := guest.pendingRequestsSection(); strings.Contains(got, "firewall") || !strings.Contains(got, "owner's to see") {
+			t.Errorf("%s saw the queue: %s", name, got)
+		}
 	}
 }
 
@@ -124,6 +130,17 @@ func TestIntrospectSaysWhenADailyMonitorChecks(t *testing.T) {
 	}
 	if !strings.Contains(got, `monitor "morning-prices"`) || !strings.Contains(got, "daily at 09:00") || strings.Contains(got, "every 0s") {
 		t.Errorf("the monitor's cadence is not said:\n%s", got)
+	}
+	// The owner's schedule is theirs to see, as the schedule tool's list is:
+	// not a contact's on a channel, nor work someone else started as alice.
+	for name, guest := range map[string]*chatTurn{
+		"a contact on a channel":    {udb: udb, user: "alice", agent: AgentRecord{ID: "a-writer", Owner: "alice"}, requesterChannel: "channel"},
+		"work someone else started": {udb: udb, user: "alice", agent: AgentRecord{ID: "a-writer", Owner: "alice"}, ctx: withNonOwnerRequester(context.Background())},
+	} {
+		got, _ := guest.introspectToolDef().Handler(context.Background(), map[string]any{"section": "schedules"})
+		if strings.Contains(got, "morning-prices") || !strings.Contains(got, "owner's to see") {
+			t.Errorf("%s saw the owner's schedule:\n%s", name, got)
+		}
 	}
 }
 

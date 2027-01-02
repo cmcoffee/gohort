@@ -178,3 +178,24 @@ func TestEveryAgentHandedToAnAppSaysWhoseStoreItCameFrom(t *testing.T) {
 		})
 	}
 }
+
+// Work someone else started runs as the owner's account (a contact on a
+// channel, a webhook, a person using a shared app), so the account says
+// nothing about who asked. The non-owner mark does, and it is no owner run:
+// no owner-only tool or section on a path that reads runByOwner alone.
+func TestWorkSomeoneElseStartedIsNoOwnerRun(t *testing.T) {
+	a := AgentRecord{ID: "x", Owner: "alice@example.com"}
+	if !(&chatTurn{agent: a, user: "alice@example.com", ctx: context.Background()}).runByOwner() {
+		t.Fatal("the owner's own turn is not an owner run: the test proves nothing")
+	}
+	marked := &chatTurn{agent: a, user: "alice@example.com", ctx: withNonOwnerRequester(context.Background(), "chat-1")}
+	if marked.runByOwner() || marked.ownerOnTurn() {
+		t.Error("work someone else started, running as the owner, counts as the owner's")
+	}
+	// Builder as the owner's, on work someone else started: the catalog
+	// grants no authoring.
+	builder := AgentRecord{ID: "seed-builder", Owner: seedOwner}
+	if (&chatTurn{agent: builder, user: "alice@example.com", ctx: withNonOwnerRequester(context.Background())}).runByOwner() {
+		t.Error("Builder on work someone else started counts as an owner run, which grants its authoring catalog")
+	}
+}
