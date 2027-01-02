@@ -227,8 +227,8 @@ func TestBuiltInNetworkIsWhatPrivateModeTakesAway(t *testing.T) {
 		net[n] = true
 	}
 	for _, ct := range FilterChatTools(BlockedTools) {
-		if isNetworkTool(ct) && !net[ct.Name()] {
-			t.Errorf("Private mode takes %s away, but the chat page's count keeps it", ct.Name())
+		if privateDrops(ct) != net[ct.Name()] {
+			t.Errorf("%s: the chat page's count disagrees with what Private mode takes away", ct.Name())
 		}
 	}
 	if !net["band_net_probe"] {

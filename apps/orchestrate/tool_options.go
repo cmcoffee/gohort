@@ -139,7 +139,7 @@ func availableWorkerToolOptions(user string) []ui.SelectOption {
 		if rt, ok := t.(RedirectedTool); ok && len(rt.RedirectTo(nil)) > 0 {
 			continue
 		}
-		if isNetworkTool(t) {
+		if privateDrops(t) {
 			builtinNet[t.Name()] = true
 		}
 		defs = append(defs, ChatToolToAgentToolDefWithSession(t, nil))
@@ -311,10 +311,11 @@ func availableWorkerToolNames() []string {
 }
 
 // internetWorkerToolNames returns the names of worker tools that
-// contact the network, by the test Private mode itself uses
-// (isNetworkTool: the network capability, or the older InternetTool
-// flag). Reading the flag alone missed a tool that declares only the
-// capability, so the count kept a tool the turn then dropped. Used by
+// Private mode takes away, by the test it uses itself (privateDrops:
+// the network capability or the older InternetTool flag, less a grouped
+// tool it keeps with its network actions withheld). Reading the flag
+// alone missed a tool that declares only the capability, so the count
+// kept a tool the turn then dropped. Used by
 // the chat page to ship a small filter list
 // to the browser so the Tools button count can subtract these when
 // Private mode is enabled — matching the runtime filter the agent
@@ -323,7 +324,7 @@ func internetWorkerToolNames() []string {
 	pool := FilterChatTools(BlockedTools)
 	var out []string
 	for _, t := range pool {
-		if isNetworkTool(t) {
+		if privateDrops(t) {
 			out = append(out, t.Name())
 		}
 	}

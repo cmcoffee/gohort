@@ -220,10 +220,10 @@ func (wc *workerCatalog) chooseNames() {
 	// Per-turn Private mode drops tools that contact the internet.
 	// Applied AFTER the agent's allowlist so non-network tools the
 	// agent allowed (list_agents, calculate, ...) keep working.
-	// Checks BOTH the legacy IsInternetTool interface AND the modern
-	// Caps() declaration — a tool tagged CapNetwork via Caps() but
-	// missing IsInternetTool would otherwise slip past this filter
-	// (silently breaking Private mode's contract).
+	// A grouped tool with actions that stay local is kept, less the ones
+	// that reach out (privateDrops, withheldToolActions): taking all of
+	// workspace away for its shell left a Private turn nothing to attach
+	// a file with.
 	if t.privateMode {
 		filtered := wc.toolNames[:0]
 		for _, n := range wc.toolNames {
@@ -231,7 +231,7 @@ func (wc *workerCatalog) chooseNames() {
 			if !ok {
 				continue
 			}
-			if isNetworkTool(ct) {
+			if privateDrops(ct) {
 				continue
 			}
 			filtered = append(filtered, n)
@@ -1228,6 +1228,11 @@ func (t *chatTurn) withheldToolActions() []string {
 	}
 	add(t.agent.DisabledToolActions)
 	add(t.partialOneToolWithheld())
+	if t.privateMode {
+		for _, ct := range RegisteredChatTools() {
+			add(privateWithheldActions(ct))
+		}
+	}
 	db, _ := t.ownerView()
 	for id, guard := t.agent.OwnedBy, 0; id != "" && guard < maxDispatchDepth; guard++ {
 		parent, ok := loadAgent(db, id)
@@ -1363,4 +1368,41 @@ func (t *chatTurn) withToolResultPolicy(receiver AgentRecord, tl Tool, h func(co
 		out, err := h(ctx, args)
 		return t.applyToolResultPolicy(name, policy, args, out, err)
 	}
+}
+
+// privateDrops reports whether Private mode takes ct away whole: it reaches
+// the network (isNetworkTool) and has no action that stays local. A tool
+// declared an internet tool as a whole (InternetTool) goes whole, whatever its
+// actions say.
+func privateDrops(ct ChatTool) bool {
+	if !isNetworkTool(ct) {
+		return false
+	}
+	if it, ok := ct.(InternetTool); ok && it.IsInternetTool() {
+		return true
+	}
+	for _, caps := range ChatToolActionCaps(ct) {
+		if !slices.Contains(caps, CapNetwork) {
+			return false
+		}
+	}
+	return true
+}
+
+// privateWithheldActions is what Private mode withholds of a tool it keeps:
+// each action that declares the network, as "tool/action" (SetWithheldActions).
+// Hidden from the tool's schema and refused if named anyway. Nothing for a
+// tool it drops whole or one that stays local.
+func privateWithheldActions(ct ChatTool) []string {
+	if privateDrops(ct) || !isNetworkTool(ct) {
+		return nil
+	}
+	var out []string
+	for name, caps := range ChatToolActionCaps(ct) {
+		if slices.Contains(caps, CapNetwork) {
+			out = append(out, ct.Name()+"/"+name)
+		}
+	}
+	sort.Strings(out)
+	return out
 }

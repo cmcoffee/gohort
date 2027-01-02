@@ -338,3 +338,75 @@ func TestBuildersToolDefPublishReachesTheJudgeDescribed(t *testing.T) {
 		t.Errorf("the judge is shown: %q", a.Does)
 	}
 }
+
+// Private mode takes away what reaches the network, by action where a tool
+// has them. A grouped tool with actions that stay local stays, with the ones
+// that reach out withheld: hidden from its schema and refused if named. One
+// whose every action reaches out goes whole. Taking all of workspace for its
+// shell left a Private turn nothing to attach a file with.
+func TestAPrivateTurnKeepsAToolsLocalActions(t *testing.T) {
+	app, udb, user := newTestOrchestrate(t)
+	pinRootDB(t)
+	mixed := NewGroupedTool("priv_mixed", "reads here, sends out")
+	mixed.AddAction("read", &GroupedToolAction{Description: "read", Caps: []Capability{CapRead},
+		Handler: func(map[string]any, *ToolSession) (string, error) { return "read ok", nil }})
+	mixed.AddAction("send", &GroupedToolAction{Description: "send", Caps: []Capability{CapRead, CapNetwork},
+		Handler: func(map[string]any, *ToolSession) (string, error) { return "sent", nil }})
+	outward := NewGroupedTool("priv_outward", "only sends out")
+	outward.AddAction("send", &GroupedToolAction{Description: "send", Caps: []Capability{CapNetwork},
+		Handler: func(map[string]any, *ToolSession) (string, error) { return "sent", nil }})
+	// Declared an internet tool as a whole: it goes whole, whatever one of
+	// its actions says.
+	declared := NewGroupedTool("priv_declared", "an internet tool")
+	declared.AddAction("read", &GroupedToolAction{Description: "read", Caps: []Capability{CapRead},
+		Handler: func(map[string]any, *ToolSession) (string, error) { return "read ok", nil }})
+	declared.AddAction("send", &GroupedToolAction{Description: "send", Caps: []Capability{CapNetwork},
+		Handler: func(map[string]any, *ToolSession) (string, error) { return "sent", nil }})
+	RegisterChatTool(mixed)
+	RegisterChatTool(outward)
+	RegisterChatTool(privInternetTool{declared})
+	a, err := saveAgent(udb, AgentRecord{Name: "Quill", Owner: user, OrchestratorPrompt: "p", AllowedTools: []string{"priv_mixed", "priv_outward", "priv_declared"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []bool{false, true} {
+		turn := &chatTurn{app: app, agent: a, user: user, udb: udb, ctx: context.Background(), askVia: approveEveryChange, privateMode: private}
+		sess := turn.newToolSession()
+		tools, names, err := turn.resolveWorkerTools(sess, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(names, "priv_mixed") {
+			t.Errorf("private=%v: the tool with a local action was taken away", private)
+		}
+		if got := slices.Contains(names, "priv_outward"); got == private {
+			t.Errorf("private=%v: the tool that only reaches out offered: %v", private, got)
+		}
+		if got := slices.Contains(names, "priv_declared"); got == private {
+			t.Errorf("private=%v: the declared internet tool offered: %v", private, got)
+		}
+		if got := sess.ActionWithheld("priv_mixed", "send"); got != private {
+			t.Errorf("private=%v: its network action withheld: %v", private, got)
+		}
+		if sess.ActionWithheld("priv_mixed", "read") {
+			t.Errorf("private=%v: its local action was withheld", private)
+		}
+		for _, td := range tools {
+			if td.Tool.Name != "priv_mixed" {
+				continue
+			}
+			_, err := mixed.RunWithSession(map[string]any{"action": "send"}, sess)
+			if (err != nil) != private {
+				t.Errorf("private=%v: calling the network action by name: %v", private, err)
+			}
+			if out, err := mixed.RunWithSession(map[string]any{"action": "read"}, sess); err != nil || out != "read ok" {
+				t.Errorf("private=%v: the local action: %q, %v", private, out, err)
+			}
+		}
+	}
+}
+
+// privInternetTool is a grouped tool declared an internet tool as a whole.
+type privInternetTool struct{ *GroupedTool }
+
+func (privInternetTool) IsInternetTool() bool { return true }
