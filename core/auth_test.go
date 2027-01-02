@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -1528,5 +1529,92 @@ func TestALockoutLeavesOneRow(t *testing.T) {
 	}
 	if n := rows(); n != 1 {
 		t.Errorf("%d lockout rows after more attempts, want 1", n)
+	}
+}
+
+// The lockout map holds its cap. Full of counters still in their window, a
+// name a stranger types is not kept (its attempt counts against the address),
+// a new address takes the place of the oldest counter that has not locked,
+// and no lockout is dropped to make room, or a run of new addresses would
+// lift it. A counter whose window has passed still gives way to anything.
+func TestTheLockoutMapHoldsItsCap(t *testing.T) {
+	lockoutMu.Lock()
+	saved := lockouts
+	lockouts = map[string]*lockoutEntry{}
+	now := time.Now()
+	for i := 0; i < lockoutSources; i++ {
+		e := &lockoutEntry{Attempts: 1, LastFail: now.Add(-time.Minute)}
+		if i%2 == 0 {
+			e.Locked = now
+		}
+		lockouts[fmt.Sprintf("src:192.0.2.%d", i)] = e
+	}
+	lockouts["src:192.0.2.1"].LastFail = now.Add(-2 * time.Minute)
+	lockoutMu.Unlock()
+	t.Cleanup(func() { lockoutMu.Lock(); lockouts = saved; lockoutMu.Unlock() })
+	has := func(k string) bool {
+		lockoutMu.Lock()
+		defer lockoutMu.Unlock()
+		_, ok := lockouts[k]
+		return ok
+	}
+	size := func() int {
+		lockoutMu.Lock()
+		defer lockoutMu.Unlock()
+		return len(lockouts)
+	}
+	locked := func() int {
+		lockoutMu.Lock()
+		defer lockoutMu.Unlock()
+		n := 0
+		for _, e := range lockouts {
+			if !e.Locked.IsZero() {
+				n++
+			}
+		}
+		return n
+	}
+	for _, k := range []string{"acct:typed-by-a-stranger", "pair:typed-by-a-stranger|src:203.0.113.9"} {
+		if held, _ := recordFailedLogin(k); held || has(k) {
+			t.Errorf("a full map kept %s", k)
+		}
+	}
+	if size() != lockoutSources {
+		t.Fatalf("the map grew to %d", size())
+	}
+	fresh := "src:203.0.113.9"
+	recordFailedLogin(fresh)
+	if !has(fresh) {
+		t.Fatal("a new address was not counted in a full map")
+	}
+	if has("src:192.0.2.1") {
+		t.Error("the oldest counter that had not locked was kept")
+	}
+	if size() != lockoutSources || locked() != lockoutSources/2 {
+		t.Errorf("size %d with %d locked, want %d with %d", size(), locked(), lockoutSources, lockoutSources/2)
+	}
+	for i := 1; i < attemptsFor(fresh); i++ {
+		recordFailedLogin(fresh)
+	}
+	if !isLockedOut(fresh) {
+		t.Error("a new address in a full map never locked")
+	}
+
+	// Every place a lockout: nothing gives way, and the map stays at its cap.
+	lockoutMu.Lock()
+	for _, e := range lockouts {
+		e.Locked = now
+	}
+	lockoutMu.Unlock()
+	if recordFailedLogin("src:203.0.113.10"); has("src:203.0.113.10") || locked() != lockoutSources {
+		t.Errorf("a lockout was dropped for a new address: %d locked", locked())
+	}
+
+	// A counter whose window has passed gives way, even to an account's.
+	lockoutMu.Lock()
+	lockouts["src:192.0.2.2"].Locked = now.Add(-lockoutDuration() - time.Second)
+	lockoutMu.Unlock()
+	if recordFailedLogin("acct:someone"); !has("acct:someone") || has("src:192.0.2.2") {
+		t.Error("a passed lockout did not give way")
 	}
 }

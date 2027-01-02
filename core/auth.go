@@ -252,8 +252,8 @@ func lockoutDuration() time.Duration {
 	return 15 * time.Minute
 }
 
-// lockoutSources caps the tracking map; past it, entries whose window has
-// passed are swept, so every new address a guesser uses is not kept forever.
+// lockoutSources caps the tracking map; makeLockoutRoom says what gives way
+// when it is full.
 const lockoutSources = 4096
 
 // loginSource is the address a login is counted by: an IPv6 address taken as
@@ -418,13 +418,8 @@ func recordFailedLogin(ip string) (locked, newly bool) {
 
 	entry, ok := lockouts[ip]
 	if !ok {
-		if len(lockouts) >= lockoutSources {
-			for k, e := range lockouts {
-				if e.Locked.IsZero() && time.Since(e.LastFail) >= lockoutDuration() ||
-					!e.Locked.IsZero() && time.Since(e.Locked) >= lockoutDuration() {
-					delete(lockouts, k)
-				}
-			}
+		if len(lockouts) >= lockoutSources && !makeLockoutRoom(ip) {
+			return false, false
 		}
 		entry = &lockoutEntry{}
 		lockouts[ip] = entry
@@ -448,6 +443,44 @@ func recordFailedLogin(ip string) (locked, newly bool) {
 		return true, true
 	}
 	return false, false
+}
+
+// makeLockoutRoom frees a place for key in the full lockouts map; lockoutMu
+// is held. Entries whose window has passed go first. Past that the map holds
+// lockoutSources and no more:
+//   - a new address ("src:") takes the place of the oldest counter that has
+//     not locked. A lockout is never dropped, or a run of new addresses
+//     would lift it;
+//   - a new account counter ("pair:", "acct:") is not kept. Its attempt still
+//     counts against the address, and the names a stranger types no longer
+//     grow the map.
+func makeLockoutRoom(key string) bool {
+	for k, e := range lockouts {
+		if e.Locked.IsZero() && time.Since(e.LastFail) >= lockoutDuration() ||
+			!e.Locked.IsZero() && time.Since(e.Locked) >= lockoutDuration() {
+			delete(lockouts, k)
+		}
+	}
+	if len(lockouts) < lockoutSources {
+		return true
+	}
+	if !strings.HasPrefix(key, "src:") {
+		return false
+	}
+	oldest, at := "", time.Time{}
+	for k, e := range lockouts {
+		if !e.Locked.IsZero() {
+			continue
+		}
+		if oldest == "" || e.LastFail.Before(at) {
+			oldest, at = k, e.LastFail
+		}
+	}
+	if oldest == "" {
+		return false
+	}
+	delete(lockouts, oldest)
+	return true
 }
 
 // isLockedOut reports whether an IP is currently locked out.

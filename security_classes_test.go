@@ -1,9 +1,13 @@
 package main
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -206,5 +210,77 @@ func TestHandBuiltDialogsShareTheLayerCounter(t *testing.T) {
 			}
 			return nil
 		})
+	}
+}
+
+// An app's chat send takes what a chat send takes (64 MB, orchestrate's own
+// cap): a handler that reads the body before passing it on, to find the
+// editor or the open document, once capped it at 16 MB, so a large photo
+// went through in chat and was refused there.
+func TestAppChatSendsTakeWhatChatTakes(t *testing.T) {
+	const chat = 64 << 20
+	lit := func(e ast.Expr) (int64, bool) {
+		b, ok := e.(*ast.BasicLit)
+		if !ok || b.Kind != token.INT {
+			return 0, false
+		}
+		n, err := strconv.ParseInt(b.Value, 0, 64)
+		return n, err == nil
+	}
+	size := func(e ast.Expr) (int64, bool) {
+		if n, ok := lit(e); ok {
+			return n, true
+		}
+		if b, ok := e.(*ast.BinaryExpr); ok && b.Op == token.SHL {
+			x, ok1 := lit(b.X)
+			y, ok2 := lit(b.Y)
+			return x << y, ok1 && ok2
+		}
+		return 0, false
+	}
+	checked := 0
+	serverSources(t, false, func(path, src string) {
+		if !strings.Contains(src, "PublicHandleSend") || !strings.Contains(src, "MaxBytesReader") {
+			return
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			sends := false
+			var caps []ast.Expr
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				c, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				if sel, ok := c.Fun.(*ast.SelectorExpr); ok {
+					switch {
+					case strings.HasPrefix(sel.Sel.Name, "PublicHandleSend"):
+						sends = true
+					case sel.Sel.Name == "MaxBytesReader" && len(c.Args) == 3:
+						caps = append(caps, c.Args[2])
+					}
+				}
+				return true
+			})
+			if !sends {
+				continue
+			}
+			for _, e := range caps {
+				checked++
+				if n, ok := size(e); !ok || n < chat {
+					t.Errorf("%s %s caps its chat send below chat's 64 MB (or not as a number this test reads)", path, fn.Name.Name)
+				}
+			}
+		}
+	})
+	if checked < 2 {
+		t.Errorf("found %d capped chat sends; CodeWriter's and co-author's are two", checked)
 	}
 }

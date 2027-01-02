@@ -122,8 +122,9 @@ func (T *CodeWriterAgent) handleChatSend(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	// Read the editor from the body and put it back: the chat reads the
-	// same body for the message itself.
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<20))
+	// same body for the message itself. The cap is chat's own: a send that
+	// works in chat, a large photo say, is not refused here.
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<20))
 	if err != nil {
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
 		return

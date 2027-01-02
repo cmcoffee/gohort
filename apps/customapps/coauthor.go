@@ -216,7 +216,8 @@ func coauthorTurnContext(send coauthorSend) string {
 // document is to propose. others are the app's action tools, kept. open, when
 // given, is set to the id of the document the send carries.
 func (T *CustomApps) handleCoauthorSend(w http.ResponseWriter, r *http.Request, orch agenthost.Host, agent agenthost.Agent, others []AgentToolDef, open *string) {
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<20))
+	// Chat's own cap: a send that works in chat is not refused here.
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<20))
 	if err != nil {
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
 		return

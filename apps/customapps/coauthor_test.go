@@ -178,3 +178,16 @@ func TestTheSendFollowsTheWorkbench(t *testing.T) {
 		t.Errorf("on a plain workbench too: %v", h.tools)
 	}
 }
+
+// A co-authored send takes what a chat send takes: a body past the old 16 MB,
+// a large photo say, reaches the turn whole instead of being refused.
+func TestACoauthoredSendTakesWhatChatTakes(t *testing.T) {
+	h := &sendHost{}
+	body := `{"message":"` + strings.Repeat("a", 20<<20) + `","document":{"id":"s1","text":"x"}}`
+	r := httptest.NewRequest("POST", "/apps/songs/chat/send", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	(&CustomApps{}).handleCoauthorSend(w, r, h, agenthost.Agent{}, nil, nil)
+	if w.Code == http.StatusRequestEntityTooLarge || len(h.body) != len(body) {
+		t.Errorf("a %d MB send was refused: %d, %d bytes reached the turn", len(body)>>20, w.Code, len(h.body))
+	}
+}
