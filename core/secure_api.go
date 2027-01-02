@@ -2962,10 +2962,11 @@ func thisMachineRefusal(c SecureCredential) error {
 }
 
 // credentialHosts are the hosts a credential names: its address, the pattern
-// it is allowed on, and what it also covers.
+// it is allowed on, what it also covers, and an OAuth token URL (the token
+// request carries the client secret, so it is held to the same places).
 func credentialHosts(c SecureCredential) []string {
 	var out []string
-	for _, u := range append([]string{c.BaseURL, c.AllowedURLPattern}, c.AlsoCovers...) {
+	for _, u := range append([]string{c.BaseURL, c.AllowedURLPattern, c.TokenURL}, c.AlsoCovers...) {
 		if u = strings.TrimSpace(u); u == "" {
 			continue
 		}

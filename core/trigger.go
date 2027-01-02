@@ -182,21 +182,6 @@ func ListScheduledTriggers(db Database, owner string) []ScheduledTrigger {
 	return out
 }
 
-// FindScheduledTriggerByToken resolves a push trigger from its token across all
-// owners (the public endpoint has no session to scope by).
-func FindScheduledTriggerByToken(db Database, token string) (ScheduledTrigger, bool) {
-	if db == nil || token == "" {
-		return ScheduledTrigger{}, false
-	}
-	for _, k := range db.Keys(scheduledTriggersTable) {
-		var t ScheduledTrigger
-		if db.Get(scheduledTriggersTable, k, &t) && t.Token == token {
-			return t, true
-		}
-	}
-	return ScheduledTrigger{}, false
-}
-
 // DeleteScheduledTrigger removes a definition and cancels its pending task.
 func DeleteScheduledTrigger(db Database, owner, name string) {
 	if db == nil {

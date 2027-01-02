@@ -51,7 +51,10 @@ const notifyPanelHTML = `<div class="notify-panel" id="notify-panel">
   var list = document.getElementById('notify-list');
   var count = document.getElementById('bell-count');
   if (!bell || !panel) { return; }
-  function esc(s) { var d = document.createElement('div'); d.textContent = s == null ? '' : s; return d.innerHTML; }
+  // Every character that means something in markup or a quoted attribute:
+  // a link and an id go inside href="..." and data-*="...", where an
+  // unescaped quote would end the attribute and start one of its own.
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
   function post(url) { return fetch(url, {method: 'POST'}).then(load); }
   function load() {
     return fetch('/api/notifications').then(function(r) { return r.json(); }).then(function(d) {

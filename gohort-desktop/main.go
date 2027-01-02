@@ -18,6 +18,7 @@ import (
 	"html"
 	"net"
 	"net/http"
+	"time"
 
 	"github.com/cmcoffee/gohort/gohort-desktop/core"
 	"github.com/wailsapp/wails/v2"
@@ -103,7 +104,10 @@ func runViewer() {
 	localBase := fmt.Sprintf("http://127.0.0.1:%d", localPort)
 	// Answers only this app's own window (launch_guard.go).
 	launchSecret := newLaunchSecret()
-	httpServer := &http.Server{Handler: guardLaunch(proxyHandler, launchSecret, localPort)}
+	// A header that never finishes would hold a connection open for good
+	// (Slowloris): loopback only and behind the launch secret, but bounded all
+	// the same, as the server's own listener is (core/tlsconf).
+	httpServer := &http.Server{Handler: guardLaunch(proxyHandler, launchSecret, localPort), ReadHeaderTimeout: 20 * time.Second}
 	go func() {
 		core.Log("[gohort-desktop] local proxy listening at %s", localBase)
 		if err := httpServer.Serve(listener); err != nil && err != http.ErrServerClosed {

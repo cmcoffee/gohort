@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/cmcoffee/gohort/core/clientcert"
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 	"github.com/cmcoffee/snugforge/apiclient"
 	"github.com/cmcoffee/snugforge/jwcrypt"
 )
@@ -272,7 +273,7 @@ func (s *SecureAPI) mintOAuthGrantCtx(ctx context.Context, c SecureCredential, s
 	if basicAuth && c.ClientID != "" {
 		req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(c.ClientID+":"+secret)))
 	}
-	resp, err := tokenHTTPClient().Do(req)
+	resp, err := tokenHTTPClient(c.reachOwner()).Do(req)
 	if err != nil {
 		return "", "", 0, fmt.Errorf("oauth token request to %s failed: %w", c.TokenURL, err)
 	}
@@ -488,8 +489,21 @@ func (s *SecureAPI) AuthorizeRequestAs(user, credName string, req *http.Request)
 // no redirect. A token request carries the client secret, a password or a
 // refresh token, and a 307/308 re-sends that body to wherever it points,
 // plain http included; the token URL is the one place it is meant to go.
-func tokenHTTPClient() *http.Client {
+//
+// It dials with the reach of the credential's owner (reach, its
+// reachOwner), checked on the address actually dialled as the credential's
+// own calls are: never a cloud metadata address, and not the machine gohort
+// runs on for somebody who is not an administrator. It had no check on where
+// it dialled at all.
+func tokenHTTPClient(reach string) *http.Client {
 	c := NewBoundedHTTPClient()
+	dial := sourcehooks.RecordDialer()
+	if ownerReachesThisMachine(reach) {
+		dial = sourcehooks.NetworkDialer()
+	}
+	if tr := sourcehooks.BaseTransport(c.Transport); tr != nil {
+		tr.DialContext = dial.DialContext
+	}
 	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		return fmt.Errorf("the token endpoint redirected to %s: a token request is not followed off its token URL (set the token URL to the address it redirects to)", req.URL.Host)
 	}
@@ -523,6 +537,15 @@ func (s *SecureAPI) SaveOAuthDraft(c SecureCredential) error {
 	}
 	if strings.TrimSpace(c.TokenURL) == "" || !strings.HasPrefix(strings.ToLower(c.TokenURL), "https://") {
 		return fmt.Errorf("draft needs an https token_url")
+	}
+	// What every save asks (checkConfig, SaveAPIDraft): no cloud metadata
+	// address, and not the machine gohort runs on for a drafter who is not an
+	// administrator, its token URL included.
+	if err := s.metadataRefusal(c); err != nil {
+		return err
+	}
+	if err := thisMachineRefusal(c); err != nil {
+		return err
 	}
 	if strings.TrimSpace(c.BaseURL) == "" && strings.TrimSpace(c.AllowedURLPattern) == "" {
 		return fmt.Errorf("draft needs a base_url (e.g. https://api.ebay.com) or an allowed_url_pattern")

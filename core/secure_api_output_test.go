@@ -145,7 +145,7 @@ func TestOAuthTokensStayWhereTheyBelong(t *testing.T) {
 		http.Redirect(w, r, "http://attacker.example/steal", http.StatusTemporaryRedirect)
 	}))
 	defer moved.Close()
-	if _, err := tokenHTTPClient().Post(moved.URL, "application/x-www-form-urlencoded", strings.NewReader("client_secret=x")); err == nil || !strings.Contains(err.Error(), "not followed") {
+	if _, err := tokenHTTPClient("").Post(moved.URL, "application/x-www-form-urlencoded", strings.NewReader("client_secret=x")); err == nil || !strings.Contains(err.Error(), "not followed") {
 		t.Errorf("a token request followed a redirect: %v", err)
 	}
 }

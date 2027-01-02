@@ -319,3 +319,46 @@ func TestEveryMCPConnectionNamesACheckedClient(t *testing.T) {
 		t.Errorf("found %d MCP connections, expected at least 3: has the client moved?", found)
 	}
 }
+
+// Every HTTP server bounds how long a request's header may take to arrive:
+// without it, a connection that sends its header a byte at a time is held
+// open for good (Slowloris; gosec G112). The desktop app's local server had
+// none (0.9.1445). http.ListenAndServe builds a server with no timeouts, so it
+// appears only where listed.
+func TestEveryHTTPServerBoundsItsHeaderWait(t *testing.T) {
+	bare := map[string]string{
+		"private/blogger/blogger.go": "the command-line --web mode, run by hand on the operator's machine",
+		"private/debate/web.go":      "the command-line --web mode, run by hand on the operator's machine",
+		"private/research/web.go":    "the command-line --web mode, run by hand on the operator's machine",
+	}
+	lit := regexp.MustCompile(`&?http\.Server\{`)
+	found, seen := 0, map[string]bool{}
+	serverSources(t, true, func(path, src string) {
+		for _, at := range lit.FindAllStringIndex(src, -1) {
+			found++
+			end := strings.Index(src[at[1]:], "\n}")
+			if close := strings.Index(src[at[1]:], "}\n"); end < 0 || (close >= 0 && close < end) {
+				end = close
+			}
+			if end < 0 || !strings.Contains(src[at[1]:at[1]+end], "ReadHeaderTimeout") {
+				t.Errorf("%s:%d: an http.Server with no ReadHeaderTimeout", path, strings.Count(src[:at[0]], "\n")+1)
+			}
+		}
+		if strings.Contains(src, "http.ListenAndServe(") || strings.Contains(src, "http.ListenAndServeTLS(") {
+			if _, ok := bare[path]; !ok {
+				t.Errorf("%s: http.ListenAndServe builds a server with no timeouts: make an http.Server with ReadHeaderTimeout", path)
+			}
+			seen[path] = true
+		}
+	})
+	if found < 4 {
+		t.Errorf("found %d http.Server literals, expected at least 4: has the check stopped seeing them?", found)
+	}
+	if _, err := os.Stat("private/"); err == nil {
+		for p := range bare {
+			if !seen[p] {
+				t.Errorf("%s no longer needs its exception: take it off the list", p)
+			}
+		}
+	}
+}

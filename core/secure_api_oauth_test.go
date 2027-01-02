@@ -92,3 +92,69 @@ func TestACertificateCredentialSignsInWithAnAssertion(t *testing.T) {
 		t.Errorf("a secret credential still signs in with Basic: auth %q, form %v", basic, asked)
 	}
 }
+
+// An OAuth token URL is held to the places the credential's own calls are:
+// the token request carries the client secret. At save, a token URL at a
+// cloud metadata address is refused for anybody, a draft included, and one
+// on the machine gohort runs on for somebody who is not an administrator. At
+// the dial, the token request goes with the owner's reach (it had no check on
+// where it dialled at all).
+func TestAnOAuthTokenURLReachesWhatTheCredentialMay(t *testing.T) {
+	s := reachFixture(t)
+	oauth := func(owner, token string) SecureCredential {
+		return SecureCredential{Name: "tok", Type: SecureCredOAuth2, Grant: OAuthGrantClientCredentials,
+			ClientID: "id", TokenURL: token, BaseURL: "https://api.example.com", Owner: owner}
+	}
+	if err := s.Save(oauth("alice", "https://127.0.0.1:8443/token"), "secret"); err == nil || !strings.Contains(err.Error(), "machine gohort runs on") {
+		t.Errorf("alice's token URL on this machine: %v", err)
+	}
+	if err := s.Save(oauth("root", "https://127.0.0.1:8443/token"), "secret"); err != nil {
+		t.Errorf("an administrator's token URL on this machine: %v", err)
+	}
+	for _, token := range []string{"https://169.254.169.254/token", "https://[fd00:ec2::254]/token"} {
+		if err := s.Save(oauth("", token), "secret"); err == nil || !strings.Contains(err.Error(), "metadata") {
+			t.Errorf("a token URL at %s was saved: %v", token, err)
+		}
+		if err := s.SaveOAuthDraft(oauth("", token)); err == nil || !strings.Contains(err.Error(), "metadata") {
+			t.Errorf("a draft with its token URL at %s was taken: %v", token, err)
+		}
+	}
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"access_token":"tok","expires_in":3600}`))
+	}))
+	defer srv.Close()
+	prev := http.DefaultTransport
+	http.DefaultTransport = srv.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = prev })
+	// Both token requests a credential makes: minting one for a grant, and
+	// refreshing a person's signed-in token. A record saved before this
+	// stands in for one at this machine (a save now refuses it).
+	for _, owner := range []string{"root", "alice"} {
+		grant := oauth(owner, srv.URL+"/token")
+		_, _, _, err := s.mintOAuthGrantCtx(context.Background(), grant, "secret")
+		if refused := err != nil && strings.Contains(err.Error(), "machine gohort runs on"); refused != (owner == "alice") || (owner == "root" && err != nil) {
+			t.Errorf("minting a token for %s's credential: %v", owner, err)
+		}
+		signIn := oauth(owner, srv.URL+"/token")
+		signIn.Name, signIn.Grant = "signin_"+owner, "authorization_code"
+		if err := s.SaveUserToken(signIn.Name, owner, CredOAuthToken{RefreshToken: "r1"}); err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.userAccessToken(context.Background(), signIn, owner)
+		if refused := err != nil && strings.Contains(err.Error(), "machine gohort runs on"); refused != (owner == "alice") || (owner == "root" && err != nil) {
+			t.Errorf("refreshing %s's sign-in: %v", owner, err)
+		}
+	}
+	for _, reach := range []string{"", "root", "alice"} {
+		resp, err := tokenHTTPClient(reach).Post(srv.URL+"/token", "application/x-www-form-urlencoded", strings.NewReader("client_secret=x"))
+		if err == nil {
+			resp.Body.Close()
+		}
+		refused := err != nil && strings.Contains(err.Error(), "machine gohort runs on")
+		if refused != (reach == "alice") || (reach != "alice" && err != nil) {
+			t.Errorf("a token request with %q's reach: %v", reach, err)
+		}
+	}
+}

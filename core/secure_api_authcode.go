@@ -255,7 +255,7 @@ func (s *SecureAPI) OAuthCallback(ctx context.Context, state, code, completingUs
 	if secret != "" {
 		form.Set("client_secret", secret)
 	}
-	tok, err := credTokenRequest(ctx, c.TokenURL, form, CredOAuthToken{})
+	tok, err := credTokenRequest(ctx, c.TokenURL, c.reachOwner(), form, CredOAuthToken{})
 	if err != nil {
 		return "", "", fmt.Errorf("token exchange failed: %w", err)
 	}
@@ -297,7 +297,7 @@ func (s *SecureAPI) userAccessToken(ctx context.Context, c SecureCredential, use
 	if secret != "" {
 		form.Set("client_secret", secret)
 	}
-	refreshed, err := credTokenRequest(ctx, c.TokenURL, form, tok)
+	refreshed, err := credTokenRequest(ctx, c.TokenURL, c.reachOwner(), form, tok)
 	if err != nil {
 		// The refresh token itself is finished — revoked, expired, or already
 		// rotated away. Retrying gets the same answer forever, so clear the
@@ -333,8 +333,9 @@ func (s *SecureAPI) userAccessToken(ctx context.Context, c SecureCredential, use
 }
 
 // credTokenRequest POSTs an OAuth token request and parses the response. prev
-// carries a refresh token forward when the provider omits it on refresh.
-func credTokenRequest(ctx context.Context, endpoint string, form url.Values, prev CredOAuthToken) (CredOAuthToken, error) {
+// carries a refresh token forward when the provider omits it on refresh;
+// reach is whose reach it dials with (tokenHTTPClient).
+func credTokenRequest(ctx context.Context, endpoint, reach string, form url.Values, prev CredOAuthToken) (CredOAuthToken, error) {
 	var tok CredOAuthToken
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -342,7 +343,7 @@ func credTokenRequest(ctx context.Context, endpoint string, form url.Values, pre
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	resp, err := tokenHTTPClient().Do(req)
+	resp, err := tokenHTTPClient(reach).Do(req)
 	if err != nil {
 		return tok, err
 	}

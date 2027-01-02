@@ -76,10 +76,6 @@ func TestScheduledTriggerStoreRoundTrip(t *testing.T) {
 	if !ok || got.Gate != GateRule || got.Token != tr.Token {
 		t.Fatalf("round-trip failed: %+v ok=%v", got, ok)
 	}
-	byTok, ok := FindScheduledTriggerByToken(db, tr.Token)
-	if !ok || byTok.Name != "nvda-below" {
-		t.Fatalf("FindScheduledTriggerByToken failed: %+v ok=%v", byTok, ok)
-	}
 	if _, ok := GetScheduledTrigger(db, "other", "nvda-below"); ok {
 		t.Fatalf("trigger leaked across owners")
 	}

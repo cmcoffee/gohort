@@ -2,6 +2,8 @@ package core
 
 import (
 	"fmt"
+	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -111,5 +113,28 @@ func TestTheDashboardBarIsASolidStrip(t *testing.T) {
 		if !strings.Contains(bar, want) {
 			t.Errorf("the bar lost %q: %s", want, bar)
 		}
+	}
+}
+
+// The bell's escape covers quotes: a notice's link and id go inside quoted
+// attributes (href="...", data-open="..."), where an unescaped quote ends the
+// attribute and starts one of the sender's own. It escaped by textContent and
+// innerHTML, which leaves quotes as they are.
+func TestTheBellEscapesQuotes(t *testing.T) {
+	i := strings.Index(notifyPanelHTML, "function esc(")
+	if i < 0 {
+		t.Fatal("the bell's esc is gone")
+	}
+	fn := notifyPanelHTML[i : i+strings.Index(notifyPanelHTML[i:], "\n")]
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	in := `/x" onmouseover="alert(1)' <b>&`
+	out, err := exec.Command("node", "-e", fn+"\nprocess.stdout.write(esc("+strconv.Quote(in)+"))").CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+	if want := `/x&quot; onmouseover=&quot;alert(1)&#39; &lt;b&gt;&amp;`; string(out) != want {
+		t.Errorf("esc(%q) = %q, want %q", in, out, want)
 	}
 }
