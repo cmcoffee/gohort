@@ -274,12 +274,11 @@ Versions before v0.6.314 were released under the MIT License and stay available 
 
 ## Dependencies
 
-The eleven direct dependencies, from `go.mod`:
+The ten direct dependencies, from `go.mod`:
 
 - [snugforge](https://github.com/cmcoffee/snugforge), logging, config, flags, kvlite database, concurrency primitives
 - [go-pdf/fpdf](https://github.com/go-pdf/fpdf), PDF generation
 - [go-rod/rod](https://github.com/go-rod/rod), the headless browser behind page rendering and browsing tools
 - [go-shiori/go-readability](https://github.com/go-shiori/go-readability), article text out of a fetched page
 - [gorilla/websocket](https://github.com/gorilla/websocket), Servitor's live terminal and the desktop bridge
-- [rwcarlsen/goexif](https://github.com/rwcarlsen/goexif), a photo's EXIF (date, place, camera) handed to the vision model
 - [golang.org/x](https://pkg.go.dev/golang.org/x) `crypto`, `image`, `net`, `sys` and `text`, the Go project's own extended libraries

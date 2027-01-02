@@ -108,7 +108,7 @@ notices:
 # working tree would quietly compile the private apps into a public download.
 #
 # GOWORK=off is the other half of the same idea. A workspace build links
-# whatever is in the local checkouts of snugforge, fpdf and goexif, so the
+# whatever is in the local checkouts of snugforge and fpdf, so the
 # binary contains code that exists on one machine and the notices say so in as
 # many words ("LOCAL WORKING COPY"). A release resolves every module to its
 # published version instead — reproducible, and attributable to something a
